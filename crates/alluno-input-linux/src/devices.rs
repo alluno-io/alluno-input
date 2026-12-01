@@ -15,6 +15,10 @@ const MOUSE_PRODUCT: u16 = 0x5678;
 const PEN_PRODUCT: u16 = 0x5680;
 const TOUCH_PRODUCT: u16 = 0x5681;
 
+/// The vendor and product ids the virtual pen carries, which a desktop keys the pen's own settings
+/// by: GNOME maps a tablet to a screen under them.
+pub const PEN_ID: (u16, u16) = (uinput::VENDOR, PEN_PRODUCT);
+
 /// The absolute range every pointing device declares, so the port's 0..=65535
 /// lands on the device unchanged.
 pub const ABS_MAX: i32 = 65535;
