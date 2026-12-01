@@ -310,6 +310,43 @@ impl Pen for UinputPen {
     }
 }
 
+impl Drop for UinputPen {
+    fn drop(&mut self) {
+        let leaving = pen_leaving(self.last);
+        if leaving.is_empty() {
+            return;
+        }
+        for (kind, code, value) in leaving {
+            let _ = self.device.emit(kind, code, value);
+        }
+        let _ = self.device.sync();
+        uinput::settle();
+    }
+}
+
+/// The events that take a pen whose last report was `last` out of range, as `(type, code,
+/// value)`: the tip lifted and the barrel released when held, then the tool that was in range;
+/// nothing for a pen never reported or already out of range.
+pub fn pen_leaving(last: Option<PenState>) -> Vec<(u16, u16, i32)> {
+    let Some(last) = last.filter(|last| last.in_range || last.down) else {
+        return Vec::new();
+    };
+    let mut events = Vec::new();
+    if last.down {
+        events.push((uinput::EV_KEY, uinput::BTN_TOUCH, 0));
+    }
+    if last.barrel {
+        events.push((uinput::EV_KEY, uinput::BTN_STYLUS, 0));
+    }
+    let tool = if last.eraser {
+        uinput::BTN_TOOL_RUBBER
+    } else {
+        uinput::BTN_TOOL_PEN
+    };
+    events.push((uinput::EV_KEY, tool, 0));
+    events
+}
+
 /// Which slot each live contact id occupies, protocol B style.
 #[derive(Debug, Default)]
 pub struct Slots {
