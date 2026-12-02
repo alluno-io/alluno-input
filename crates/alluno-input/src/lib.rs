@@ -26,7 +26,7 @@ pub use alluno_input_core::*;
 pub use alluno_input_windows::Input;
 
 #[cfg(target_os = "linux")]
-pub use alluno_input_linux::Input;
+pub use alluno_input_linux::{Input, devices::PEN_ID};
 
 #[cfg(target_os = "macos")]
 pub use alluno_input_macos::Input;

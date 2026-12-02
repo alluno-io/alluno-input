@@ -1,6 +1,6 @@
 [package]
 name = "alluno-input-linux"
-description = "The Linux host for alluno-input: uinput and uhid virtual devices, and XTest for an X server that must stay self-contained"
+description = "The Linux host for alluno-input: uinput and uhid virtual devices, the Wayland compositor's own input protocols, and XTest for an X server that must stay self-contained"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,3 +14,8 @@ alluno-input-core = { workspace = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { workspace = true }
 x11rb = { version = "0.14", features = ["xtest"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }

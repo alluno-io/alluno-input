@@ -1,6 +1,7 @@
 //! The Linux [`Host`].
 
 use std::marker::PhantomData;
+use std::os::fd::OwnedFd;
 
 use alluno_input_core::hid::PadCodec;
 use alluno_input_core::{
@@ -9,12 +10,19 @@ use alluno_input_core::{
 };
 
 use crate::devices::{UinputKeyboard, UinputMouse, UinputPen, UinputTouch};
+use crate::eis::{EisKeyboard, EisMouse};
+use crate::kwin::{self, KwinKeyboard, KwinMouse};
 use crate::report::GamepadKind;
 use crate::uhid;
 use crate::uhid_pad::UhidGamepad;
 use crate::uinput;
 use crate::uinput_pad::UinputGamepad;
+use crate::wayland::{self, Session};
+use crate::wlr::{self, WlrKeyboard, WlrMouse};
 use crate::x11::{self, X11Keyboard, X11Mouse};
+
+const COMPOSITOR_MISSING: &str =
+    "the Wayland compositor offers neither KWin's fake input nor the wlroots virtual devices";
 
 const UINPUT_MISSING: &str =
     "/dev/uinput is not writable; load the uinput module and join the input group";
@@ -53,6 +61,47 @@ impl Input {
     pub fn bus_mouse(&self) -> Result<Box<dyn Mouse>> {
         Self::require_uinput()?;
         Ok(Box::new(UinputMouse::open(&self.name("Mouse"))?))
+    }
+
+    /// The session compositor's own keyboard: KWin's fake input, else a wlroots virtual
+    /// keyboard; events for this session only, with its own keyboard layout.
+    pub fn compositor_keyboard(&self) -> Result<Box<dyn Keyboard>> {
+        match KwinKeyboard::open() {
+            Ok(keyboard) => return Ok(Box::new(keyboard)),
+            Err(Error::Unavailable(_)) => {}
+            Err(e) => return Err(e),
+        }
+        match WlrKeyboard::open() {
+            Ok(keyboard) => Ok(Box::new(keyboard)),
+            Err(Error::Unavailable(_)) => Err(Error::unavailable(COMPOSITOR_MISSING)),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The session compositor's own pointer: KWin's fake input, else a wlroots virtual
+    /// pointer; absolute positions span every output the compositor lists.
+    pub fn compositor_mouse(&self) -> Result<Box<dyn Mouse>> {
+        match KwinMouse::open() {
+            Ok(mouse) => return Ok(Box::new(mouse)),
+            Err(Error::Unavailable(_)) => {}
+            Err(e) => return Err(e),
+        }
+        match WlrMouse::open() {
+            Ok(mouse) => Ok(Box::new(mouse)),
+            Err(Error::Unavailable(_)) => Err(Error::unavailable(COMPOSITOR_MISSING)),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The keyboard the compositor makes on the EIS socket `fd`, as GNOME's remote desktop
+    /// session or the desktop portal hands one out.
+    pub fn eis_keyboard(&self, fd: OwnedFd) -> Result<Box<dyn Keyboard>> {
+        Ok(Box::new(EisKeyboard::open(fd)?))
+    }
+
+    /// The absolute pointer the compositor makes on the EIS socket `fd`.
+    pub fn eis_mouse(&self, fd: OwnedFd) -> Result<Box<dyn Mouse>> {
+        Ok(Box::new(EisMouse::open(fd)?))
     }
 
     /// The XTest keyboard, events that exist only inside the X server in `DISPLAY`.
@@ -114,13 +163,24 @@ impl Host for Input {
                 Backing::Unavailable(UINPUT_MISSING.to_string())
             }
         };
-        let pointer = || {
+        let compositor = Session::open().ok();
+        let keys = compositor
+            .as_ref()
+            .is_some_and(|session| kwin::offered(session) || wlr::offers_keyboard(session));
+        let pointing = compositor
+            .as_ref()
+            .is_some_and(|session| kwin::offered(session) || wlr::offers_pointer(session));
+        let user = |compositor: bool| {
             if uinput {
                 Backing::Bus
-            } else if x11::available() {
+            } else if compositor || x11::available() {
                 Backing::UserApi
             } else {
-                Backing::Unavailable(format!("{UINPUT_MISSING}; {}", x11::X11_MISSING))
+                Backing::Unavailable(format!(
+                    "{UINPUT_MISSING}; {}; {}",
+                    wayland::WAYLAND_MISSING,
+                    x11::X11_MISSING
+                ))
             }
         };
         let pad = |profile: GamepadProfile| {
@@ -133,8 +193,8 @@ impl Host for Input {
             (profile, backing)
         };
         Capabilities {
-            keyboard: pointer(),
-            mouse: pointer(),
+            keyboard: user(keys),
+            mouse: user(pointing),
             pen: backing(),
             touch: backing(),
             gamepads: GamepadProfile::ALL.iter().copied().map(pad).collect(),
@@ -154,14 +214,20 @@ impl Host for Input {
 
     fn keyboard(&self) -> Result<Box<dyn Keyboard>> {
         match self.bus_keyboard() {
-            Err(Error::Unavailable(_)) => self.user_keyboard(),
+            Err(Error::Unavailable(_)) => match self.compositor_keyboard() {
+                Err(Error::Unavailable(_)) => self.user_keyboard(),
+                other => other,
+            },
             other => other,
         }
     }
 
     fn mouse(&self) -> Result<Box<dyn Mouse>> {
         match self.bus_mouse() {
-            Err(Error::Unavailable(_)) => self.user_mouse(),
+            Err(Error::Unavailable(_)) => match self.compositor_mouse() {
+                Err(Error::Unavailable(_)) => self.user_mouse(),
+                other => other,
+            },
             other => other,
         }
     }
