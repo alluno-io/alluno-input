@@ -14,13 +14,12 @@ use crate::pointer::{SyntheticPen, SyntheticTouch};
 use crate::report::GamepadNotification;
 use crate::scan;
 use crate::sendinput::{UserKeyboard, UserMouse};
-use crate::vhid::{self, BusXusbPad, VhidKeyboard, VhidMouse, VhidPad, VhidPen, VhidTouch};
+use crate::vhid::{self, VhidKeyboard, VhidMouse, VhidPad, VhidPen, VhidTouch};
 use crate::vigem::{Ds4Target, GamepadBus, XusbTarget};
 
 const KEYBOARD_MISSING: &str = "the AllunoInput keyboard filter is not installed";
 const MOUSE_MISSING: &str = "the AllunoInput mouse filter is not installed";
-const XUSB_MISSING: &str =
-    "no Xbox 360 bus is installed: neither AllunoVHID nor a ViGEmBus-compatible bus";
+const XUSB_MISSING: &str = "no ViGEmBus-compatible bus is installed, which Xbox 360 pads need";
 const VHID_MISSING: &str = "the AllunoVHID bus is not installed";
 
 /// XInput exposes four player slots and the bus refuses a fifth.
@@ -111,7 +110,7 @@ impl Host for Input {
         let vhid = vhid::installed();
         let pad = |profile: GamepadProfile| {
             let backing = match profile {
-                GamepadProfile::Xbox360 if vhid || xusb => Backing::Bus,
+                GamepadProfile::Xbox360 if xusb => Backing::Bus,
                 GamepadProfile::Xbox360 => Backing::Unavailable(XUSB_MISSING.to_string()),
                 GamepadProfile::DualShock4 if vhid || xusb => Backing::Bus,
                 _ if vhid => Backing::Bus,
@@ -165,14 +164,11 @@ impl Host for Input {
     fn gamepad(&self, profile: GamepadProfile) -> Result<Box<dyn Gamepad>> {
         let _ = &self.options;
         match profile {
-            GamepadProfile::Xbox360 => match vhid::Bus::connect() {
-                Ok(bus) => Ok(Box::new(BusXusbPad::plug(Arc::new(bus))?)),
-                Err(_) => {
-                    let target = XusbTarget::plugin(Self::xusb_bus()?).map_err(Error::backend)?;
-                    let _ = target.wait_ready();
-                    Ok(Box::new(XusbPad { target }))
-                }
-            },
+            GamepadProfile::Xbox360 => {
+                let target = XusbTarget::plugin(Self::xusb_bus()?).map_err(Error::backend)?;
+                let _ = target.wait_ready();
+                Ok(Box::new(XusbPad { target }))
+            }
             GamepadProfile::DualShock4 => match vhid::Bus::connect() {
                 Ok(bus) => Ok(Box::new(VhidPad::plug(Arc::new(bus), profile)?)),
                 Err(_) => {

@@ -29,6 +29,12 @@ AllunoVHID.sys = 1,,
 [AllunoVHID_Device.NT]
 CopyFiles=Drivers_Dir
 
+[AllunoVHID_Device.NT.HW]
+AddReg=AllunoVHID_Device.NT.AddReg
+
+[AllunoVHID_Device.NT.AddReg]
+HKR,,"LowerFilters",0x00010000,"vhf"
+
 [Drivers_Dir]
 AllunoVHID.sys
 
