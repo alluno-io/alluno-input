@@ -1,5 +1,7 @@
 //! Guards src/devices.rs: the events that take a virtual pen out of range before it goes away.
 
+#![cfg(target_os = "linux")]
+
 use alluno_input_core::PenState;
 use alluno_input_linux::devices::pen_leaving;
 use alluno_input_linux::uinput::{BTN_STYLUS, BTN_TOOL_PEN, BTN_TOOL_RUBBER, BTN_TOUCH, EV_KEY};
