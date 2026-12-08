@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
-use alluno_input_core::hid::PadCodec;
+use alluno_input_core::hid::{Identity, PadCodec, pen, touch};
 use alluno_input_core::{
     Gamepad, GamepadOutput, GamepadProfile, GamepadState, Key, Keyboard, Mouse, MouseButton, Pen,
     PenState, Touch, TouchContact, TouchState, buttons,
@@ -21,8 +21,8 @@ use alluno_input_windows::vhid::{
     Bus, BusXusbPad, MAX_DEVICES, VhidKeyboard, VhidMouse, VhidPad, VhidPen, VhidTouch,
 };
 use common::{
-    HidHandle, Recorder, Seen, axis_of, centre, hid_matching, monitor_rect, physical_pixels,
-    pointer_devices, primary_monitor, product_of, wait_until,
+    HidHandle, Recorder, Seen, axis_of, centre, hid_matching, hid_paths, monitor_rect, path_of,
+    physical_pixels, pointer_devices, primary_monitor, wait_until,
 };
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::UI::Controls::{
@@ -40,6 +40,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const APPEAR: Duration = Duration::from_secs(10);
 const REPORT: Duration = Duration::from_secs(3);
+const HOLD: Duration = Duration::from_millis(33);
 
 fn bus() -> Arc<Bus> {
     Arc::new(Bus::connect().expect("the AllunoVHID bus is installed"))
@@ -515,16 +516,21 @@ fn the_bus_mouse_moves_the_cursor_and_clicks_where_it_is() {
     );
 }
 
-fn alluno_pointer_display(kinds: &[POINTER_DEVICE_TYPE]) -> RECT {
+fn alluno_pointer_display(kinds: &[POINTER_DEVICE_TYPE], identity: Identity) -> RECT {
     let mut device = None;
     assert!(
         wait_until(APPEAR, || {
+            let ours = hid_paths(identity.vendor, identity.product);
             device = pointer_devices().into_iter().find(|device| {
-                kinds.contains(&device.pointerDeviceType) && product_of(device).contains("Alluno")
+                kinds.contains(&device.pointerDeviceType) && ours.contains(&path_of(device))
             });
             device.is_some()
         }),
-        "Windows never listed the Alluno {kinds:?} device"
+        "Windows never listed the Alluno {kinds:?} device: {:?}",
+        pointer_devices()
+            .iter()
+            .map(|device| (device.pointerDeviceType, path_of(device)))
+            .collect::<Vec<_>>()
     );
     monitor_rect(device.expect("found").monitor)
 }
@@ -537,9 +543,9 @@ fn lands_near(recorder: &Recorder, display: RECT, seen: &Seen) -> bool {
 
 fn held_for_two_seconds(recorder: &Recorder, mut again: impl FnMut()) -> Vec<Seen> {
     let mut seen = Vec::new();
-    for _ in 0..10 {
+    for _ in 0..60 {
         again();
-        seen.extend(recorder.pump(Duration::from_millis(200)));
+        seen.extend(recorder.pump(HOLD));
     }
     seen
 }
@@ -554,7 +560,7 @@ const PENS: [POINTER_DEVICE_TYPE; 2] = [
 fn the_bus_pen_hovers_taps_and_lifts_where_its_display_maps_it() {
     physical_pixels();
     let mut pen = VhidPen::plug(bus()).expect("the pen plugs");
-    let display = alluno_pointer_display(&PENS);
+    let display = alluno_pointer_display(&PENS, pen::IDENTITY);
     let recorder = Recorder::at(centre(display), 300);
     let (x, y) = axis_of(centre(recorder.rect), display);
     let hover = PenState {
@@ -597,10 +603,10 @@ fn the_bus_pen_hovers_taps_and_lifts_where_its_display_maps_it() {
 
 #[test]
 #[ignore = "requires the AllunoVHID bus installed"]
-fn a_bus_pen_held_still_and_sent_again_every_200_ms_stays_down() {
+fn a_bus_pen_held_still_and_sent_again_every_33_ms_stays_down() {
     physical_pixels();
     let mut pen = VhidPen::plug(bus()).expect("the pen plugs");
-    let display = alluno_pointer_display(&PENS);
+    let display = alluno_pointer_display(&PENS, pen::IDENTITY);
     let recorder = Recorder::at(centre(display), 300);
     let (x, y) = axis_of(centre(recorder.rect), display);
     let hover = PenState {
@@ -642,7 +648,7 @@ fn a_bus_pen_held_still_and_sent_again_every_200_ms_stays_down() {
 fn the_bus_touch_screen_taps_where_its_display_maps_it() {
     physical_pixels();
     let mut touch = VhidTouch::plug(bus()).expect("the touch screen plugs");
-    let display = alluno_pointer_display(&[POINTER_DEVICE_TYPE_TOUCH]);
+    let display = alluno_pointer_display(&[POINTER_DEVICE_TYPE_TOUCH], touch::IDENTITY);
     let recorder = Recorder::at(centre(display), 300);
     let (x, y) = axis_of(centre(recorder.rect), display);
     let finger = TouchContact {
@@ -685,10 +691,10 @@ fn the_bus_touch_screen_taps_where_its_display_maps_it() {
 
 #[test]
 #[ignore = "requires the AllunoVHID bus installed"]
-fn a_finger_on_the_bus_touch_screen_held_and_sent_again_every_200_ms_stays_down() {
+fn a_finger_on_the_bus_touch_screen_held_and_sent_again_every_33_ms_stays_down() {
     physical_pixels();
     let mut touch = VhidTouch::plug(bus()).expect("the touch screen plugs");
-    let display = alluno_pointer_display(&[POINTER_DEVICE_TYPE_TOUCH]);
+    let display = alluno_pointer_display(&[POINTER_DEVICE_TYPE_TOUCH], touch::IDENTITY);
     let recorder = Recorder::at(centre(display), 300);
     let (x, y) = axis_of(centre(recorder.rect), display);
     let finger = TouchContact {
