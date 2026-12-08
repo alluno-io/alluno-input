@@ -3,7 +3,8 @@
 //! feature table, and the pad, pen and touch devices built on it.
 //!
 //! Output reports the HID stack writes back arrive on a thread the client
-//! owns, which pends one `WAIT_OUTPUT` at a time and hands each report to the
+//! owns, which pends one `WAIT_OUTPUT` at a time on the handle that plugged the
+//! slot, the only handle the bus answers for it, and hands each report to the
 //! profile's codec; the bus completes that wait with a removal status when the
 //! slot is unplugged, which is how the thread ends.
 
@@ -186,12 +187,12 @@ pub fn driver_version() -> Option<String> {
     crate::kernel::driver_file_version("AllunoVHID.sys")
 }
 
-/// An open bus device. One IOCTL runs at a time on it; the output thread of
-/// each node opens its own handle so a pending wait never blocks a submit.
+/// An open bus device. Its own calls run one at a time; the output thread of
+/// each node pends its waits on the same overlapped handle with an event of its
+/// own, so a pending wait never blocks a submit.
 pub struct Bus {
     handle: Handle,
     event: Mutex<Event>,
-    path: Vec<u16>,
 }
 
 impl Bus {
@@ -213,7 +214,6 @@ impl Bus {
                     return Ok(Self {
                         handle,
                         event: Mutex::new(event),
-                        path,
                     });
                 }
                 Ok(_) => {
@@ -298,13 +298,13 @@ impl Device {
     where
         F: FnMut(u8, &[u8]) -> Option<Vec<u8>> + Send + 'static,
     {
-        let handle_path = open_path(&self.bus.path).map_err(Error::backend)?;
+        let bus = self.bus.clone();
         let slot = self.slot;
         let stop = self.stop.clone();
         std::thread::Builder::new()
             .name("vhid-output".into())
             .spawn(move || {
-                let device = handle_path;
+                let device = &bus.handle;
                 let Ok(event) = Event::new() else {
                     return;
                 };
@@ -312,7 +312,7 @@ impl Device {
                 let mut buffer = vec![0u8; mem::size_of::<OutputHeader>() + MAX_REPORT];
                 while !stop.load(Ordering::Relaxed) {
                     let Ok(written) =
-                        ioctl(&device, &event, IOCTL_WAIT_OUTPUT, &slot_bytes, &mut buffer)
+                        ioctl(device, &event, IOCTL_WAIT_OUTPUT, &slot_bytes, &mut buffer)
                     else {
                         break;
                     };
@@ -321,7 +321,7 @@ impl Device {
                     };
                     if let Some(reply) = handle(kind, report) {
                         let request = report_request(slot, &reply);
-                        let _ = ioctl(&device, &event, IOCTL_INPUT, &request, &mut []);
+                        let _ = ioctl(device, &event, IOCTL_INPUT, &request, &mut []);
                     }
                 }
             })

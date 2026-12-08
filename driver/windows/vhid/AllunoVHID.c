@@ -241,7 +241,7 @@ static NTSTATUS VhidPlug(
     config.ProductID = header.ProductId;
     config.VersionNumber = header.VersionNumber;
     config.InstanceID = slot->InstanceId;
-    config.InstanceIDLength = instanceId.Length;
+    config.InstanceIDLength = instanceId.Length + sizeof(WCHAR);
     config.EvtVhfAsyncOperationGetFeature = VhidEvtGetFeature;
     config.EvtVhfAsyncOperationSetFeature = VhidEvtSetFeature;
     config.EvtVhfAsyncOperationWriteReport = VhidEvtWriteReport;
