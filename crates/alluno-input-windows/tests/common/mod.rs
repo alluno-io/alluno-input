@@ -36,6 +36,7 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::Pointer::{GetPointerDevices, GetPointerType};
+use windows::Win32::UI::Input::{GetRawInputDeviceInfoW, RIDI_DEVICENAME};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetSystemMetrics, IDC_ARROW,
     LoadCursorW, MSG, PM_REMOVE, POINTER_INPUT_TYPE, PeekMessageW, RegisterClassW,
@@ -324,14 +325,39 @@ pub fn pointer_devices() -> Vec<POINTER_DEVICE_INFO> {
     }
 }
 
-/// The product name a pointer device reports.
-pub fn product_of(device: &POINTER_DEVICE_INFO) -> String {
-    let end = device
-        .productString
-        .iter()
-        .position(|&c| c == 0)
-        .unwrap_or(device.productString.len());
-    String::from_utf16_lossy(&device.productString[..end])
+/// The interface path of the HID device behind a pointer device, upper-cased.
+pub fn path_of(device: &POINTER_DEVICE_INFO) -> String {
+    let mut len = 0u32;
+    unsafe { GetRawInputDeviceInfoW(Some(device.device), RIDI_DEVICENAME, None, &mut len) };
+    let mut name = vec![0u16; len as usize];
+    let written = unsafe {
+        GetRawInputDeviceInfoW(
+            Some(device.device),
+            RIDI_DEVICENAME,
+            Some(name.as_mut_ptr().cast()),
+            &mut len,
+        )
+    };
+    name.truncate(name.iter().position(|&c| c == 0).unwrap_or(name.len()));
+    if written == u32::MAX {
+        name.clear();
+    }
+    String::from_utf16_lossy(&name).to_uppercase()
+}
+
+/// The interface paths of the HID devices with this vendor and product, upper-cased.
+pub fn hid_paths(vendor: u16, product: u16) -> Vec<String> {
+    hid_matching(vendor, product)
+        .into_iter()
+        .map(|device| {
+            let end = device
+                .path
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(device.path.len());
+            String::from_utf16_lossy(&device.path[..end]).to_uppercase()
+        })
+        .collect()
 }
 
 /// One message the recording window received, at screen coordinates for pointer messages and
@@ -453,12 +479,13 @@ impl Recorder {
     pub fn wait_for(&self, timeout: Duration, wanted: impl Fn(&Seen) -> bool) -> Option<Seen> {
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
-            if let Some(found) = self
-                .pump(Duration::from_millis(50))
-                .into_iter()
-                .find(&wanted)
-            {
-                return Some(found);
+            let mut batch = self.pump(Duration::from_millis(50));
+            if let Some(at) = batch.iter().position(&wanted) {
+                let later = batch.split_off(at + 1);
+                SEEN.with(|seen| {
+                    seen.borrow_mut().splice(0..0, later);
+                });
+                return batch.pop();
             }
         }
         None
