@@ -10,8 +10,10 @@ use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
-    CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_Get_Device_Interface_List_SizeW,
-    CM_Get_Device_Interface_ListW, CR_SUCCESS,
+    CM_DRP_LOCATION_INFORMATION, CM_GET_DEVICE_INTERFACE_LIST_PRESENT,
+    CM_GETIDLIST_FILTER_ENUMERATOR, CM_GETIDLIST_FILTER_PRESENT, CM_Get_DevNode_Registry_PropertyW,
+    CM_Get_Device_ID_List_SizeW, CM_Get_Device_ID_ListW, CM_Get_Device_Interface_List_SizeW,
+    CM_Get_Device_Interface_ListW, CM_LOCATE_DEVNODE_NORMAL, CM_Locate_DevNodeW, CR_SUCCESS,
 };
 use windows::Win32::Devices::HumanInterfaceDevice::{
     HIDD_ATTRIBUTES, HIDP_CAPS, HIDP_STATUS_SUCCESS, HidD_FreePreparsedData, HidD_GetAttributes,
@@ -99,6 +101,46 @@ fn interface_paths(interface: &GUID) -> Vec<Vec<u16>> {
                 path
             })
             .collect()
+    }
+}
+
+/// How many present USB devices report `location` as their location.
+pub fn usb_devices_located_at(location: &str) -> usize {
+    let filter = CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT;
+    let mut len = 0u32;
+    unsafe {
+        if CM_Get_Device_ID_List_SizeW(&mut len, w!("USB"), filter) != CR_SUCCESS || len == 0 {
+            return 0;
+        }
+        let mut ids = vec![0u16; len as usize];
+        if CM_Get_Device_ID_ListW(w!("USB"), &mut ids, filter) != CR_SUCCESS {
+            return 0;
+        }
+        ids.split(|&c| c == 0)
+            .filter(|id| !id.is_empty())
+            .filter(|id| {
+                let mut id = id.to_vec();
+                id.push(0);
+                let mut node = 0u32;
+                if CM_Locate_DevNodeW(&mut node, PCWSTR(id.as_ptr()), CM_LOCATE_DEVNODE_NORMAL)
+                    != CR_SUCCESS
+                {
+                    return false;
+                }
+                let mut text = [0u16; 256];
+                let mut size = size_of_val(&text) as u32;
+                CM_Get_DevNode_Registry_PropertyW(
+                    node,
+                    CM_DRP_LOCATION_INFORMATION,
+                    None,
+                    Some(text.as_mut_ptr().cast()),
+                    &mut size,
+                    0,
+                ) == CR_SUCCESS
+                    && String::from_utf16_lossy(&text[..(size as usize / 2).saturating_sub(1)])
+                        == location
+            })
+            .count()
     }
 }
 

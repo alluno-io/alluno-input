@@ -42,10 +42,12 @@ pub fn packet(state: &GamepadState) -> [u8; INPUT_LEN] {
     packet
 }
 
-/// The 0-based player slot a lamp pattern names, for the four steady patterns.
+/// The 0-based player slot a lamp pattern names: the four that flash and then stay lit, and the
+/// four that are lit from the start.
 pub fn player_of_lamp(pattern: u8) -> Option<u8> {
     match pattern {
         0x02..=0x05 => Some(pattern - 0x02),
+        0x06..=0x09 => Some(pattern - 0x06),
         _ => None,
     }
 }

@@ -22,6 +22,7 @@
 #define XUSB_PIPE_HANDLE(endpoint)  ((USBD_PIPE_HANDLE)(ULONG_PTR)(0xFFFF0000 | (endpoint)))
 #define XUSB_IN_ENDPOINT            0x81
 #define XUSB_OUT_ENDPOINT           0x01
+#define XUSB_CAPABILITIES_ENDPOINT  0x83
 #define XUSB_MAX_TRANSFER           0x00400000
 #define XUSB_BOOT_SHORT             3
 
@@ -62,6 +63,8 @@ static const UCHAR XusbBootPackets[XUSB_BOOT_STAGES][VHID_XUSB_INPUT_LENGTH] = {
 static const UCHAR XusbBootLengths[XUSB_BOOT_STAGES] = { 3, 3, 3, 3, VHID_XUSB_INPUT_LENGTH, 3 };
 
 static const UCHAR XusbVendorAnswer[4] = { 0x31, 0x3F, 0xCF, 0xDC };
+
+static const UCHAR XusbCapabilities[3] = { 0x05, 0x03, 0x00 };
 
 typedef struct _XUSB_INTERFACE {
     UCHAR Number;
@@ -288,6 +291,12 @@ NTSTATUS XusbPlug(
     if (!NT_SUCCESS(status))
         goto fail;
 
+    WDF_IO_QUEUE_CONFIG_INIT(&queueConfig, WdfIoQueueDispatchManual);
+    queueConfig.PowerManaged = WdfFalse;
+    status = WdfIoQueueCreate(pdo, &queueConfig, WDF_NO_OBJECT_ATTRIBUTES, &pdoContext->Holding);
+    if (!NT_SUCCESS(status))
+        goto fail;
+
     status = WdfFdoAddStaticChild(Context->Device, pdo);
     if (!NT_SUCCESS(status))
         goto fail;
@@ -307,6 +316,7 @@ VOID XusbUnplug(WDFDEVICE Pdo)
     PXUSB_PDO_CONTEXT context = XusbGetPdoContext(Pdo);
 
     WdfIoQueuePurge(context->PendingIn, NULL, NULL);
+    WdfIoQueuePurge(context->Holding, NULL, NULL);
     WdfPdoMarkMissing(Pdo);
 }
 
@@ -362,8 +372,9 @@ static VOID XusbFillPipe(PUSBD_PIPE_INFORMATION Pipe, UCHAR Endpoint, UCHAR Inte
 
 static ULONG XusbInterfaceSize(const XUSB_INTERFACE* Interface)
 {
-    ULONG pipes = Interface->PipeCount == 0 ? 1 : Interface->PipeCount;
-    return sizeof(USBD_INTERFACE_INFORMATION) + (pipes - 1) * sizeof(USBD_PIPE_INFORMATION);
+    return (ULONG)(sizeof(USBD_INTERFACE_INFORMATION)
+        + Interface->PipeCount * sizeof(USBD_PIPE_INFORMATION)
+        - sizeof(USBD_PIPE_INFORMATION));
 }
 
 static VOID XusbFillInterface(PUSBD_INTERFACE_INFORMATION Info, const XUSB_INTERFACE* Interface)
@@ -499,6 +510,21 @@ static NTSTATUS XusbInterruptTransfer(PXUSB_PDO_CONTEXT Context, PVHID_SLOT Slot
         return STATUS_SUCCESS;
     }
 
+    if (transfer->PipeHandle == XUSB_PIPE_HANDLE(XUSB_CAPABILITIES_ENDPOINT)) {
+        WdfSpinLockAcquire(Slot->Lock);
+        if (!Context->ReportedCapabilities && transfer->TransferBufferLength >= sizeof(XusbCapabilities)) {
+            XusbFillInterruptIn(Urb, XusbCapabilities, sizeof(XusbCapabilities));
+            Context->ReportedCapabilities = TRUE;
+            status = STATUS_SUCCESS;
+        } else {
+            status = WdfRequestForwardToIoQueue(Request, Context->Holding);
+            if (NT_SUCCESS(status))
+                status = STATUS_PENDING;
+        }
+        WdfSpinLockRelease(Slot->Lock);
+        return status;
+    }
+
     if (transfer->PipeHandle != XUSB_PIPE_HANDLE(XUSB_IN_ENDPOINT))
         return STATUS_SUCCESS;
 
@@ -543,6 +569,8 @@ static NTSTATUS XusbSubmitUrb(PXUSB_PDO_CONTEXT Context, PVHID_SLOT Slot, WDFREQ
     case URB_FUNCTION_ABORT_PIPE:
         WdfIoQueuePurge(Context->PendingIn, NULL, NULL);
         WdfIoQueueStart(Context->PendingIn);
+        WdfIoQueuePurge(Context->Holding, NULL, NULL);
+        WdfIoQueueStart(Context->Holding);
         status = STATUS_SUCCESS;
         break;
     case URB_FUNCTION_GET_STATUS_FROM_DEVICE:
