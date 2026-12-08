@@ -536,6 +536,7 @@ fn the_xusb_packet_is_the_xinput_state_behind_a_two_byte_header() {
 
     assert_eq!(hid::xusb::player_of_lamp(0x02), Some(0));
     assert_eq!(hid::xusb::player_of_lamp(0x05), Some(3));
+    assert_eq!(hid::xusb::player_of_lamp(0x0A), None);
     assert_eq!(hid::xusb::player_of_lamp(0x0E), None);
 
     let lamp = hid::xusb::decode(&[0x01, 0x03, 0x03]);
@@ -553,6 +554,20 @@ fn the_xusb_packet_is_the_xinput_state_behind_a_two_byte_header() {
         unknown.outputs,
         vec![GamepadOutput::Raw(vec![0x02, 0x03, 0x00])]
     );
+}
+
+/// xusb22 lights a pad's lamp with the flashing pattern and moves it to the steady one a moment
+/// later; the steady pattern read as no player, so a pad lost its slot right after it was plugged.
+#[test]
+fn regression_a_steady_xbox_360_lamp_names_the_same_player_as_its_flash() {
+    for player in 0..4u8 {
+        assert_eq!(hid::xusb::player_of_lamp(0x02 + player), Some(player));
+        assert_eq!(hid::xusb::player_of_lamp(0x06 + player), Some(player));
+        assert_eq!(
+            hid::xusb::decode(&[0x01, 0x03, 0x06 + player]).outputs,
+            vec![GamepadOutput::PlayerLed(player + 1)]
+        );
+    }
 }
 
 #[test]

@@ -14,15 +14,16 @@ use std::time::Duration;
 
 use alluno_input_core::hid::{Identity, PadCodec, pen, touch};
 use alluno_input_core::{
-    Gamepad, GamepadOutput, GamepadProfile, GamepadState, Key, Keyboard, Mouse, MouseButton, Pen,
-    PenState, Touch, TouchContact, TouchState, buttons,
+    Gamepad, GamepadOutput, GamepadProfile, GamepadState, Host, Key, Keyboard, Mouse, MouseButton,
+    Options, Pen, PenState, Touch, TouchContact, TouchState, buttons,
 };
+use alluno_input_windows::Input;
 use alluno_input_windows::vhid::{
     Bus, BusXusbPad, MAX_DEVICES, VhidKeyboard, VhidMouse, VhidPad, VhidPen, VhidTouch,
 };
 use common::{
     HidHandle, Recorder, Seen, axis_of, centre, hid_matching, hid_paths, monitor_rect, path_of,
-    physical_pixels, pointer_devices, primary_monitor, wait_until,
+    physical_pixels, pointer_devices, primary_monitor, usb_devices_located_at, wait_until,
 };
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::UI::Controls::{
@@ -41,6 +42,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const APPEAR: Duration = Duration::from_secs(10);
 const REPORT: Duration = Duration::from_secs(3);
 const HOLD: Duration = Duration::from_millis(33);
+const BUS_LOCATION: &str = "Alluno Virtual HID Bus";
 
 fn bus() -> Arc<Bus> {
     Arc::new(Bus::connect().expect("the AllunoVHID bus is installed"))
@@ -323,6 +325,40 @@ fn xbox_360_pads_fill_the_xinput_slots_and_read_back_their_state() {
     );
 }
 
+/// The host plugged every Xbox 360 pad into ViGEmBus, so a computer with only Alluno's own
+/// drivers had no Xbox 360 pad at all.
+#[test]
+#[ignore = "requires the AllunoVHID bus installed"]
+fn regression_the_host_plugs_an_xbox_360_pad_on_the_alluno_bus() {
+    assert!(
+        !xinput_free_slots().is_empty(),
+        "every XInput slot is taken before the test"
+    );
+    let before = usb_devices_located_at(BUS_LOCATION);
+    let input = Input::open(Options::default()).expect("the host opens");
+    let mut pad = input
+        .gamepad(GamepadProfile::Xbox360)
+        .expect("an Xbox 360 pad plugs");
+    assert_eq!(
+        usb_devices_located_at(BUS_LOCATION),
+        before + 1,
+        "the pad is a child of the Alluno bus"
+    );
+    let slot = u32::from(pad.slot().expect("xusb22 gave the pad a player lamp"));
+    let state = GamepadState {
+        buttons: buttons::B,
+        right_trigger: 33,
+        ..GamepadState::default()
+    };
+    pad.submit(&state).expect("the pad takes the state");
+    assert!(
+        wait_until(REPORT, || xinput_state(slot).is_some_and(|read| {
+            read.Gamepad.wButtons.0 == buttons::B && read.Gamepad.bRightTrigger == 33
+        })),
+        "slot {slot} never read back {state:?}"
+    );
+}
+
 #[test]
 #[ignore = "requires the AllunoVHID bus installed"]
 fn an_xbox_360_pad_hears_rumble_from_xinput() {
@@ -332,6 +368,10 @@ fn an_xbox_360_pad_hears_rumble_from_xinput() {
     );
     let mut pad = BusXusbPad::plug(bus()).expect("the pad plugs");
     let slot = u32::from(pad.slot().expect("xusb22 gave the pad a player lamp"));
+    assert!(
+        wait_until(REPORT, || xinput_state(slot).is_some()),
+        "XInput never connected slot {slot}"
+    );
     let received = outputs(&mut pad);
     let vibration = XINPUT_VIBRATION {
         wLeftMotorSpeed: 0x8000,

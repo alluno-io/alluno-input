@@ -78,8 +78,10 @@ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(VHID_FILE_CONTEXT, VhidGetFileContext)
 typedef struct _XUSB_PDO_CONTEXT {
     PVHID_SLOT                  Slot;
     WDFQUEUE                    PendingIn;
+    WDFQUEUE                    Holding;
     UCHAR                       Stage;
     BOOLEAN                     InputFresh;
+    BOOLEAN                     ReportedCapabilities;
     UCHAR                       Input[VHID_XUSB_INPUT_LENGTH];
     UCHAR                       DeviceDescriptor[XUSB_DEVICE_DESCRIPTOR_LENGTH];
     USB_BUS_INTERFACE_USBDI_V1  Usbdi;
