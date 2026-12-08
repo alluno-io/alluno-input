@@ -101,6 +101,7 @@ using Microsoft.Win32;
 using System.IO;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography.X509Certificates;
 using System.Security.Principal;
 using System.Text;
 
@@ -123,6 +124,7 @@ namespace AllunoInputInstaller
         const string VhidDriverFileName = "AllunoVHID.sys";
         const string VhidInfName = "AllunoVHID.inf";
         const string VhidHardwareId = @"Root\AllunoVHID";
+        const string CertFileName = "Alluno.cer";
         static readonly Guid SystemClassGuid = new Guid("4d36e97d-e325-11ce-bfc1-08002be10318");
 
         static void Main(string[] args)
@@ -193,6 +195,7 @@ namespace AllunoInputInstaller
             RemoveLegacyFilters();
             InstallDriver(KeyboardDriverFileName, KeyboardServiceName, KEYBOARD_FILTER_KEY, kbdclass, "keyboard");
             InstallDriver(MouseDriverFileName, MouseServiceName, MOUSE_FILTER_KEY, mouclass, "mouse");
+            TrustCertificate();
             InstallVhid();
 
             Console.WriteLine("\nInstallation complete. Please reboot.");
@@ -206,6 +209,7 @@ namespace AllunoInputInstaller
             UninstallDriver(KeyboardDriverFileName, KeyboardServiceName, KEYBOARD_FILTER_KEY, "keyboard");
             UninstallDriver(MouseDriverFileName, MouseServiceName, MOUSE_FILTER_KEY, "mouse");
             UninstallVhid();
+            UntrustCertificate();
 
             if (!IsSecureBootEnabled())
                 RunCmd("bcdedit", "/set testsigning off");
@@ -353,6 +357,30 @@ namespace AllunoInputInstaller
             {
                 Console.WriteLine(string.Format("  Failed to install the AllunoVHID bus: {0}", ex.Message));
             }
+        }
+
+        static void TrustCertificate()
+        {
+            string cert = Path.Combine(GetDir(), CertFileName);
+            if (!File.Exists(cert))
+            {
+                Console.WriteLine("  Alluno.cer not found; the virtual HID bus cannot be installed without it.");
+                return;
+            }
+            RunCmd("certutil", string.Format("-addstore -f Root \"{0}\"", cert));
+            RunCmd("certutil", string.Format("-addstore -f TrustedPublisher \"{0}\"", cert));
+            Console.WriteLine("  Trusted the Alluno driver certificate.");
+        }
+
+        static void UntrustCertificate()
+        {
+            string cert = Path.Combine(GetDir(), CertFileName);
+            if (!File.Exists(cert) || FindOemInf("allunovdd.inf") != null)
+                return;
+            string thumbprint = new X509Certificate2(cert).Thumbprint;
+            RunCmd("certutil", string.Format("-delstore Root {0}", thumbprint));
+            RunCmd("certutil", string.Format("-delstore TrustedPublisher {0}", thumbprint));
+            Console.WriteLine("  Removed the Alluno driver certificate.");
         }
 
         static void UninstallVhid()
