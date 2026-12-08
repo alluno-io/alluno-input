@@ -249,7 +249,7 @@ namespace AllunoInputInstaller
                 }
 
                 string dest = Path.Combine(Environment.SystemDirectory, "drivers", driverFile);
-                File.Copy(src, dest, true);
+                ReplaceDriverFile(src, dest);
                 Console.WriteLine(string.Format("  Copied {0}", driverFile));
 
                 RunCmd("sc.exe", string.Format("create {0} type= kernel binPath= {1} DisplayName= {0}", serviceName, dest));
@@ -269,13 +269,52 @@ namespace AllunoInputInstaller
             try
             {
                 string dest = Path.Combine(Environment.SystemDirectory, "drivers", driverFile);
-                if (File.Exists(dest)) File.Delete(dest);
+                if (File.Exists(dest) && !TryDelete(dest))
+                    MoveFileEx(dest, null, MOVEFILE_DELAY_UNTIL_REBOOT);
             }
             catch (Exception) { }
 
             RunCmd("sc.exe", string.Format("delete {0}", serviceName));
             RemoveRegistryKeyValue(filterKey, serviceName);
             Console.WriteLine(string.Format("  Uninstalled {0} driver.", label));
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool MoveFileEx(string lpExistingFileName, string lpNewFileName, uint dwFlags);
+
+        const uint MOVEFILE_DELAY_UNTIL_REBOOT = 0x4;
+
+        static void ReplaceDriverFile(string src, string dest)
+        {
+            if (!File.Exists(dest))
+            {
+                File.Copy(src, dest);
+                return;
+            }
+            string aside = dest + "." + Guid.NewGuid().ToString("N") + ".old";
+            File.Move(dest, aside);
+            try
+            {
+                File.Copy(src, dest);
+            }
+            catch (Exception)
+            {
+                File.Move(aside, dest);
+                throw;
+            }
+            if (!TryDelete(aside))
+                MoveFileEx(aside, null, MOVEFILE_DELAY_UNTIL_REBOOT);
+        }
+
+        static bool TryDelete(string path)
+        {
+            try
+            {
+                File.Delete(path);
+                return true;
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
         }
 
         // =====================================================================

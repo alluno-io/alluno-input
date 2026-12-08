@@ -7,9 +7,13 @@
 const INSTALLER: &str = include_str!("../../../driver/windows/src/Installer.cs");
 
 fn method(name: &str) -> &'static str {
+    declared(&format!("static void {name}()"))
+}
+
+fn declared(signature: &str) -> &'static str {
     let start = INSTALLER
-        .find(&format!("static void {name}()"))
-        .unwrap_or_else(|| panic!("Installer.cs declares {name}"));
+        .find(signature)
+        .unwrap_or_else(|| panic!("Installer.cs declares {signature}"));
     let rest = &INSTALLER[start..];
     let end = rest[1..]
         .find("\n        static ")
@@ -49,4 +53,27 @@ fn the_certificate_leaves_by_its_thumbprint_and_stays_for_the_display_driver() {
     assert!(untrust.contains("-delstore Root {0}"));
     assert!(untrust.contains("-delstore TrustedPublisher {0}"));
     assert!(!untrust.contains("\\\"Alluno\\\""));
+}
+
+/// Windows refuses to overwrite a driver file while the driver runs, and the keyboard and mouse
+/// filters always run, so an update left the old filters in place and still said it was complete.
+#[test]
+fn regression_an_update_replaces_the_filters_while_they_run() {
+    let install = declared("static bool InstallDriver(");
+    assert!(install.contains("ReplaceDriverFile(src, dest);"));
+    assert!(!install.contains("File.Copy(src, dest, true);"));
+
+    let replace = declared("static void ReplaceDriverFile(");
+    let aside = replace
+        .find("File.Move(dest, aside);")
+        .expect("the running file moves aside");
+    let copy = replace[aside..]
+        .find("File.Copy(src, dest);")
+        .expect("the new file takes its name");
+    assert!(replace[aside + copy..].contains("File.Move(aside, dest);"));
+    assert!(replace.contains("MoveFileEx(aside, null, MOVEFILE_DELAY_UNTIL_REBOOT)"));
+
+    let uninstall = declared("static void UninstallDriver(");
+    assert!(uninstall.contains("MoveFileEx(dest, null, MOVEFILE_DELAY_UNTIL_REBOOT)"));
+    assert!(INSTALLER.contains("const uint MOVEFILE_DELAY_UNTIL_REBOOT = 0x4;"));
 }
