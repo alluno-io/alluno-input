@@ -3,6 +3,7 @@ use std::ffi::c_void;
 use std::fmt;
 use std::mem;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_Get_Device_Interface_List_SizeW,
     CM_Get_Device_Interface_ListW, CR_SUCCESS,
@@ -353,6 +354,25 @@ fn open_device(path: &[u16]) -> windows::core::Result<Device> {
     }
 }
 
+/// How long a report waits for the virtual pad's driver to post its next read.
+const SUBMIT_WAIT: Duration = Duration::from_millis(50);
+
+/// Submits a report until ViGEmBus takes it: the bus answers "no more entries" and drops the report
+/// while the pad's driver has no read waiting, which it posts within a few milliseconds.
+fn submit_until_taken(mut submit: impl FnMut() -> windows::core::Result<()>) -> Result<()> {
+    let deadline = Instant::now() + SUBMIT_WAIT;
+    loop {
+        match submit() {
+            Err(err)
+                if err.code() == ERROR_NO_MORE_ITEMS.to_hresult() && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            other => return other.map_err(Error::Win32),
+        }
+    }
+}
+
 pub struct GamepadBus {
     device: Device,
     path: Vec<u16>,
@@ -462,7 +482,7 @@ impl XusbTarget {
             serial_no: self.serial_no,
             report: *report,
         };
-        unsafe {
+        submit_until_taken(|| unsafe {
             ioctl(
                 self.bus.device.0,
                 self.event.0,
@@ -470,8 +490,7 @@ impl XusbTarget {
                 &mut submit,
                 false,
             )
-        }?;
-        Ok(())
+        })
     }
 
     pub fn get_user_index(&mut self) -> Result<u32> {
@@ -647,7 +666,7 @@ impl Ds4Target {
             serial_no: self.serial_no,
             report: xgamepad_to_ds4(report),
         };
-        match unsafe {
+        submit_until_taken(|| unsafe {
             ioctl(
                 self.bus.device.0,
                 self.event.0,
@@ -655,11 +674,7 @@ impl Ds4Target {
                 &mut submit,
                 false,
             )
-        } {
-            Ok(()) => Ok(()),
-            Err(err) if err.code() == ERROR_NO_MORE_ITEMS.to_hresult() => Ok(()),
-            Err(err) => Err(Error::Win32(err)),
-        }
+        })
     }
 
     pub fn spawn_notification<F>(&self, mut callback: F) -> Result<()>
