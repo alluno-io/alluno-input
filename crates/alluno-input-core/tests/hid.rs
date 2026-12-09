@@ -349,14 +349,14 @@ fn the_switch_pro_handshake_answers_every_step_on_the_input_pipe() {
     assert_eq!(
         decoded.outputs,
         vec![GamepadOutput::Rumble {
-            large: 255,
-            small: 0
+            large: 0,
+            small: 255
         }]
     );
 
     let report = codec.encode(&full_state());
     assert_eq!(report[0], 0x30);
-    assert_ne!(report[3] & 0x08, 0, "A");
+    assert_ne!(report[3] & 0x04, 0, "the bottom face button, B on the pad");
     assert_ne!(report[5] & 0x02, 0, "up");
     assert_ne!(report[5] & 0x40, 0, "L");
     assert_ne!(report[5] & 0x80, 0, "ZL");
@@ -609,4 +609,94 @@ fn only_the_xbox_layouts_are_read_by_xinput() {
             "{profile:?}"
         );
     }
+}
+
+fn switch_pro_with_rumble() -> PadCodec {
+    let mut codec = PadCodec::new(GamepadProfile::SwitchPro).unwrap();
+    let mut enable = vec![0u8; 12];
+    enable[0] = 0x01;
+    enable[10] = 0x48;
+    enable[11] = 0x01;
+    codec.decode(&enable);
+    codec
+}
+
+/// The Switch Pro put the bottom face button on the pad's A, which sits on the right, so a viewer's
+/// bottom button reached SDL, Steam and browsers as the right one. Face buttons now go by place.
+#[test]
+fn regression_a_switch_pro_presses_the_face_button_in_the_same_place() {
+    let mut codec = PadCodec::new(GamepadProfile::SwitchPro).unwrap();
+    for (button, bit, place) in [
+        (buttons::A, 0x04, "bottom: B"),
+        (buttons::B, 0x08, "right: A"),
+        (buttons::X, 0x01, "left: Y"),
+        (buttons::Y, 0x02, "top: X"),
+    ] {
+        let report = codec.encode(&GamepadState {
+            buttons: button,
+            ..GamepadState::default()
+        });
+        assert_eq!(report[3] & 0x0F, bit, "{place}");
+    }
+}
+
+/// A strong low band overflowed the 16-bit strength sum, which panicked the output thread in a
+/// debug build and gave a wrong strength in a release one, and the two motors stood for strong and
+/// weak although SDL sends both bands on both motors. SDL's own encoding of full strong and half
+/// weak rumble now decodes to exactly that.
+#[test]
+fn regression_switch_rumble_from_sdl_decodes_to_the_strengths_sent() {
+    let mut codec = switch_pro_with_rumble();
+    let sdl_block = [0x74, 0x88, 0x3D, 0x72];
+    let mut rumble = vec![0u8; 10];
+    rumble[0] = 0x10;
+    rumble[2..6].copy_from_slice(&sdl_block);
+    rumble[6..10].copy_from_slice(&sdl_block);
+    assert_eq!(
+        codec.decode(&rumble).outputs,
+        vec![GamepadOutput::Rumble {
+            large: 255,
+            small: 128
+        }]
+    );
+}
+
+#[test]
+fn switch_rumble_from_hid_nintendo_keeps_its_strength_on_the_strong_side() {
+    let mut codec = switch_pro_with_rumble();
+    let mut rumble = vec![0u8; 10];
+    rumble[0] = 0x10;
+    rumble[2..6].copy_from_slice(&[0x74, 0xC8, 0x3D | 0x80, 0x72]);
+    rumble[6..10].copy_from_slice(&[0x74, 0x01, 0x40, 0x40]);
+    assert_eq!(
+        codec.decode(&rumble).outputs,
+        vec![GamepadOutput::Rumble {
+            large: 255,
+            small: 255
+        }]
+    );
+}
+
+#[test]
+fn every_switch_rumble_block_decodes_without_overflow() {
+    let mut codec = switch_pro_with_rumble();
+    for byte in 0..=255u8 {
+        let mut rumble = vec![0u8; 10];
+        rumble[0] = 0x10;
+        rumble[2..6].copy_from_slice(&[byte, byte, byte, byte]);
+        rumble[6..10].copy_from_slice(&[byte, 0xFF, 0xFF, byte]);
+        let outputs = codec.decode(&rumble).outputs;
+        assert!(
+            matches!(outputs.as_slice(), [GamepadOutput::Rumble { .. }]),
+            "{byte:#04X}: {outputs:?}"
+        );
+    }
+    let mut neutral = vec![0u8; 10];
+    neutral[0] = 0x10;
+    neutral[2..6].copy_from_slice(&[0x00, 0x01, 0x40, 0x40]);
+    neutral[6..10].copy_from_slice(&[0x00, 0x01, 0x40, 0x40]);
+    assert_eq!(
+        codec.decode(&neutral).outputs,
+        vec![GamepadOutput::Rumble { large: 0, small: 0 }]
+    );
 }
