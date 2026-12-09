@@ -226,19 +226,20 @@ impl Codec {
         self.timer
     }
 
-    /// The 12-byte button and stick block every input report starts with.
+    /// The 12-byte button and stick block every input report starts with. Face buttons go by
+    /// place, as SDL, browsers and `hid-nintendo` read them: the bottom one is the pad's B.
     fn state_block(&self, state: &GamepadState, into: &mut [u8]) {
         let mut right = 0u8;
-        if state.pressed(buttons::Y) {
+        if state.pressed(buttons::X) {
             right |= 1 << 0;
         }
-        if state.pressed(buttons::X) {
+        if state.pressed(buttons::Y) {
             right |= 1 << 1;
         }
-        if state.pressed(buttons::B) {
+        if state.pressed(buttons::A) {
             right |= 1 << 2;
         }
-        if state.pressed(buttons::A) {
+        if state.pressed(buttons::B) {
             right |= 1 << 3;
         }
         if state.pressed(buttons::RIGHT_SHOULDER) {
@@ -380,11 +381,11 @@ impl Codec {
         if !self.rumble_on || data.len() < 8 {
             return;
         }
-        let left = amplitude(&data[0..4]);
-        let right = amplitude(&data[4..8]);
+        let (left_low, left_high) = bands(&data[0..4]);
+        let (right_low, right_high) = bands(&data[4..8]);
         decoded.outputs.push(GamepadOutput::Rumble {
-            large: left,
-            small: right,
+            large: left_low.max(right_low),
+            small: left_high.max(right_high),
         });
     }
 
@@ -424,15 +425,27 @@ fn stick_12(value: i16) -> u16 {
     ((i32::from(value) + 32768) >> 4).clamp(0, 0xFFF) as u16
 }
 
-/// The rumble amplitude a four-byte motor block encodes, as 0..=255.
+/// The amplitude each of the 101 rumble amplitude codes stands for, the same for both bands, as
+/// SDL and `hid-nintendo` encode them.
+const AMPLITUDES: [u16; 101] = [
+    0, 514, 775, 921, 1096, 1303, 1550, 1843, 2192, 2606, 3100, 3686, 4383, 5213, 6199, 7372, 7698,
+    8039, 8395, 8767, 9155, 9560, 9984, 10426, 10887, 11369, 11873, 12398, 12947, 13520, 14119,
+    14744, 15067, 15397, 15734, 16079, 16431, 16790, 17158, 17534, 17918, 18310, 18711, 19121,
+    19540, 19967, 20405, 20851, 21308, 21775, 22251, 22739, 23236, 23745, 24265, 24797, 25340,
+    25894, 26462, 27041, 27633, 28238, 28856, 29488, 30134, 30794, 31468, 32157, 32861, 33581,
+    34316, 35068, 35836, 36620, 37422, 38242, 39079, 39935, 40809, 41703, 42616, 43549, 44503,
+    45477, 46473, 47491, 48531, 49593, 50679, 51789, 52923, 54082, 55266, 56476, 57713, 58977,
+    60268, 61588, 62936, 64315, 65535,
+];
+
+/// The low and high band strengths a four-byte motor block encodes, 0..=255 each: the strong and
+/// the weak rumble, which SDL sends on both motors and `hid-nintendo` on the left and right one.
 ///
-/// The high band's amplitude sits in byte 1 (0x00..=0xC8), the low band's in
-/// byte 3 with its ninth bit in byte 2 (0x40 silent, 0x72 full); the stronger
-/// of the two is the strength the game meant.
-fn amplitude(block: &[u8]) -> u8 {
-    let high = u16::from(block[1] & 0xFE);
-    let low = (u16::from(block[2] & 0x80) << 1) | u16::from(block[3]);
-    let high_strength = (high * 255 / 0xC8).min(255);
-    let low_strength = (low.saturating_sub(0x40) * 255 / 0x32).min(255);
-    high_strength.max(low_strength) as u8
+/// The high band's amplitude code is byte 1 halved (0..=100); the low band's is byte 3 above 0x40
+/// doubled, plus the ninth bit in byte 2's top bit.
+fn bands(block: &[u8]) -> (u8, u8) {
+    let high = usize::from(block[1] >> 1);
+    let low = usize::from(block[3].saturating_sub(0x40)) * 2 + usize::from(block[2] >> 7);
+    let strength = |code: usize| (AMPLITUDES[code.min(100)] >> 8) as u8;
+    (strength(low), strength(high))
 }
