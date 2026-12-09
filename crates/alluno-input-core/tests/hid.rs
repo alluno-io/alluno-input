@@ -169,6 +169,11 @@ fn an_xbox_node_carries_the_bluetooth_layout_and_its_guide_button_apart() {
     assert_eq!(report[13], 1, "hat north is 1, neutral is 0");
     assert_ne!(report[14] & 0x01, 0, "A");
     assert_ne!(report[14] & 0x40, 0, "LB");
+    assert_ne!(
+        report[15] & 0x10,
+        0,
+        "guide, where firmware 5 pads carry it"
+    );
     let guide = codec
         .follow_up(&full_state())
         .expect("the guide button changed");
