@@ -581,3 +581,32 @@ fn an_xusb_plug_carries_the_kind_and_no_descriptor() {
     let hid_request = hid::wire::plug_request(hid::pen::IDENTITY, hid::pen::DESCRIPTOR, &[]);
     assert_eq!(&hid_request[10..12], &hid::wire::KIND_HID.to_le_bytes());
 }
+
+#[test]
+fn an_xinput_plug_carries_its_kind_and_the_descriptor_a_hid_plug_would() {
+    let codec = PadCodec::new(GamepadProfile::XboxSeries).unwrap();
+    let request =
+        hid::wire::xinput_plug_request(codec.identity(), codec.descriptor(), codec.features());
+    let plain = hid::wire::plug_request(codec.identity(), codec.descriptor(), codec.features());
+    assert_eq!(hid::wire::KIND_XINPUT_HID, 2);
+    assert_eq!(&request[10..12], &hid::wire::KIND_XINPUT_HID.to_le_bytes());
+    assert_eq!(request[..10], plain[..10]);
+    assert_eq!(request[12..], plain[12..]);
+}
+
+#[test]
+fn only_the_xbox_layouts_are_read_by_xinput() {
+    for &profile in GamepadProfile::ALL {
+        let Some(codec) = PadCodec::new(profile) else {
+            continue;
+        };
+        assert_eq!(
+            codec.xinput(),
+            matches!(
+                profile,
+                GamepadProfile::XboxOne | GamepadProfile::XboxSeries
+            ),
+            "{profile:?}"
+        );
+    }
+}

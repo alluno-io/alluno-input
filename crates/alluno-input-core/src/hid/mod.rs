@@ -83,6 +83,12 @@ impl PadCodec {
         Self::new(profile).is_some()
     }
 
+    /// Whether Windows' XInput HID filter reads the device once a bus publishes
+    /// it under the XInput HID ids: the Xbox One and Xbox Series layouts.
+    pub fn xinput(&self) -> bool {
+        matches!(self.inner, Inner::Xbox(_))
+    }
+
     /// The vendor, product and version the device announces.
     pub fn identity(&self) -> Identity {
         match &self.inner {

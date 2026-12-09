@@ -87,7 +87,7 @@ described in `driver/windows/README.md`; the macOS extension in `driver/macos/RE
 | Xbox 360 | `Bus` (AllunoVHID's XUSB device, or ViGEmBus without it), an XInput slot | `Bus` (uinput, `EV_FF` rumble) | `Unavailable` |
 | DualShock 4 | `Bus` (AllunoVHID, or ViGEmBus without it) | `Bus` (uinput; `uhid_gamepad` for the HID node) | `Bus` with the extension |
 | DualSense, Switch Pro, generic | `Bus` (AllunoVHID) | `Bus` (uhid) | `Bus` with the extension |
-| Xbox One, Xbox Series | `Bus` (AllunoVHID), a HID gamepad | `Bus` (uhid, bound by `hid-microsoft`) | `Bus` with the extension |
+| Xbox One, Xbox Series | `Bus` (AllunoVHID), a HID gamepad that also takes an XInput slot | `Bus` (uhid, bound by `hid-microsoft`) | `Bus` with the extension |
 | MIDI, camera, microphone | `Unavailable` until a backend lands | same | same |
 
 ## Windows: the AllunoInput filters
@@ -114,7 +114,7 @@ declares. The IOCTL contract is `driver/windows/vhid/vhid_ioctl.h`, mirrored by
 | IOCTL | Code | In | Out |
 |---|---|---|---|
 | `VERSION` | `0x8A112000` | | `u32` contract version (1) |
-| `PLUG` | `0x8A112004` | packed header (VID, PID, version, descriptor length, feature count, kind), descriptor, features (`u16` length + bytes, id first) | `u32` slot |
+| `PLUG` | `0x8A112004` | packed header (VID, PID, version, descriptor length, feature count, kind: 0 a HID node, 1 an Xbox 360 XUSB device, 2 a HID node under the hardware ids Windows' XInput HID filter binds to), descriptor, features (`u16` length + bytes, id first) | `u32` slot |
 | `UNPLUG` | `0x8A112008` | `u32` slot | |
 | `INPUT` | `0x8A11200C` | `u32` slot, `u16` length, `u16` reserved, report bytes | |
 | `WAIT_OUTPUT` | `0x8A112010` | `u32` slot | pends until an output arrives: `u8` kind (0 report, 1 set feature), `u8` reserved, `u16` length, bytes |

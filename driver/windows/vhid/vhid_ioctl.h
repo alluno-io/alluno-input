@@ -35,6 +35,11 @@
 #define VHID_KIND_HID               0
 /* A plug publishes an Xbox 360 XUSB device; the descriptor and features are empty. */
 #define VHID_KIND_XUSB              1
+/*
+ * A plug publishes a HID node from the descriptor that follows under the hardware ids of an
+ * XInput-compatible HID device, so Windows binds its own XInput HID filter to it.
+ */
+#define VHID_KIND_XINPUT_HID        2
 
 #define VHID_OUTPUT_KIND_REPORT     0
 #define VHID_OUTPUT_KIND_FEATURE    1

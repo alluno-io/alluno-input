@@ -8,8 +8,8 @@ use alluno_input_core::GamepadProfile;
 use alluno_input_core::hid::{FeatureReport, Identity, PadCodec};
 use alluno_input_windows::vhid::{
     API_VERSION, INTERFACE, IOCTL_INPUT, IOCTL_PLUG, IOCTL_SET_FEATURE, IOCTL_UNPLUG,
-    IOCTL_VERSION, IOCTL_WAIT_OUTPUT, MAX_DESCRIPTOR, MAX_DEVICES, MAX_REPORT, OutputHeader,
-    PlugHeader, ReportHeader, parse_output, plug_request, report_request,
+    IOCTL_VERSION, IOCTL_WAIT_OUTPUT, KIND_HID, KIND_XINPUT_HID, MAX_DESCRIPTOR, MAX_DEVICES,
+    MAX_REPORT, OutputHeader, PlugHeader, ReportHeader, parse_output, plug_request, report_request,
 };
 
 #[test]
@@ -22,6 +22,11 @@ fn the_ioctl_codes_are_the_ones_the_header_declares() {
     assert_eq!(IOCTL_SET_FEATURE, 0x8A11_2014);
     assert_eq!(API_VERSION, 1);
     assert_eq!((MAX_DEVICES, MAX_REPORT, MAX_DESCRIPTOR), (16, 512, 4096));
+}
+
+#[test]
+fn the_plug_kinds_are_the_ones_the_header_declares() {
+    assert_eq!((KIND_HID, KIND_XINPUT_HID), (0, 2));
 }
 
 #[test]
