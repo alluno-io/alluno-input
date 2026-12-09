@@ -214,8 +214,9 @@ pub enum Model {
     Series,
 }
 
-/// The guide button travels on its own report, so the codec remembers it to
-/// send that report only when it changes.
+/// The guide button travels in the main report, as firmware 5 pads send it,
+/// and on its own report for readers of older firmware, which the codec
+/// remembers to send only when it changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Codec {
     model: Model,
@@ -276,6 +277,9 @@ impl Codec {
         }
         if state.pressed(buttons::START) {
             b15 |= 1 << 3;
+        }
+        if state.pressed(buttons::GUIDE) {
+            b15 |= 1 << 4;
         }
         if state.pressed(buttons::LEFT_THUMB) {
             b15 |= 1 << 5;
