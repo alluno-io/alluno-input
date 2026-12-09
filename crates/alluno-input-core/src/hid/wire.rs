@@ -29,6 +29,11 @@ pub const KIND_HID: u16 = 0;
 /// A plug that publishes an Xbox 360 XUSB device; it carries no descriptor.
 pub const KIND_XUSB: u16 = 1;
 
+/// A plug that publishes a HID node from the descriptor that follows under the
+/// hardware ids of an XInput-compatible HID device, which Windows' own XInput
+/// HID filter binds to.
+pub const KIND_XINPUT_HID: u16 = 2;
+
 /// The interrupt packet an XUSB node takes.
 pub const XUSB_INPUT_LENGTH: usize = 20;
 
@@ -75,6 +80,16 @@ pub struct OutputHeader {
 /// a feature table.
 pub fn plug_request(identity: Identity, descriptor: &[u8], features: &[FeatureReport]) -> Vec<u8> {
     plug_request_of(KIND_HID, identity, descriptor, features)
+}
+
+/// The bytes of a plug request for a HID node XInput reads: as [`plug_request`],
+/// under the XInput HID kind.
+pub fn xinput_plug_request(
+    identity: Identity,
+    descriptor: &[u8],
+    features: &[FeatureReport],
+) -> Vec<u8> {
+    plug_request_of(KIND_XINPUT_HID, identity, descriptor, features)
 }
 
 /// The bytes of a plug request for an XUSB device: an identity and nothing else.

@@ -5,12 +5,13 @@
 //! controllers are plain HID gamepads with Microsoft's vendor id: Linux binds
 //! `hid-microsoft` to that identity and macOS its controller framework, so a
 //! node carrying the Xbox One S report layout (firmware 5.x) is a real Xbox
-//! pad to every game there. On Windows the same node is a HID gamepad that
-//! Steam Input, SDL and Windows.Gaming.Input's raw controllers see by its
-//! identity, but not XInput: the inbox XInput HID filter binds only to real
-//! Bluetooth devices and GIP children, so a game that reads XInput alone
-//! wants the Xbox 360 profile instead. Rumble arrives as the PID output
-//! report 0x03: four actuator magnitudes, a duration, a delay and a repeat.
+//! pad to every game there. On Windows the bus publishes the same node under
+//! the hardware ids of an XInput-compatible HID device, so Windows' own XInput
+//! HID filter binds to it: XInput games see the pad in a slot, and Steam Input,
+//! SDL and Windows.Gaming.Input's raw controllers see it by its identity.
+//! Rumble arrives as the PID output report 0x03: four actuator magnitudes, a
+//! duration, a delay and a repeat, which is also how the filter forwards
+//! XInput's vibration.
 
 use super::{Decoded, FeatureReport, Identity, hat};
 use crate::{GamepadOutput, GamepadState, buttons};

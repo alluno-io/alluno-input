@@ -1,7 +1,7 @@
 //! Guards src/vhid.rs on a computer with the AllunoVHID bus installed: every pad profile appears to
 //! Windows as its own device, its reports reach a HID reader byte for byte and its output reaches the
-//! host; Xbox 360 pads take the XInput slots and hear rumble; the bus holds sixteen nodes; and the
-//! keyboard, mouse, pen and touch nodes move what they should.
+//! host; Xbox 360, Xbox One and Xbox Series pads take the XInput slots and hear rumble; the bus holds
+//! sixteen nodes; and the keyboard, mouse, pen and touch nodes move what they should.
 //! Run: cargo test -p alluno-input-windows --test hw_vhid -- --ignored --test-threads=1
 
 #![cfg(target_os = "windows")]
@@ -139,16 +139,21 @@ fn regression_every_pad_profile_appears_as_its_own_device_and_leaves_when_unplug
     }
 }
 
+/// An Xbox One or Xbox Series pad is left out: Windows' XInput HID filter takes its reports for
+/// XInput, as it does a wired Xbox pad's, so a HID reader reads none of them.
 #[test]
 #[ignore = "requires the AllunoVHID bus installed"]
 fn every_pad_report_reaches_a_hid_reader_byte_for_byte() {
     for profile in hid_profiles() {
-        let (mut pad, handle) = plug_and_open(profile);
         let mut mirror = PadCodec::new(profile).expect("a HID profile");
+        if mirror.xinput() {
+            continue;
+        }
+        let (mut pad, handle) = plug_and_open(profile);
         for state in states() {
             pad.submit(&state).expect("the pad takes the state");
-            let mut expected = vec![mirror.encode(&state)];
-            expected.extend(mirror.follow_up(&state));
+            let mut expected: Vec<Vec<u8>> = mirror.follow_up(&state).into_iter().collect();
+            expected.push(mirror.encode(&state));
             for report in expected {
                 assert!(
                     handle.read_until(REPORT, &report).is_some(),
@@ -325,6 +330,16 @@ fn xbox_360_pads_fill_the_xinput_slots_and_read_back_their_state() {
     );
 }
 
+/// The USB devices under the bus once a pad an earlier test unplugged has finished leaving.
+fn settled_usb_devices() -> usize {
+    let mut last = usb_devices_located_at(BUS_LOCATION);
+    wait_until(APPEAR, || {
+        std::thread::sleep(Duration::from_millis(300));
+        let now = usb_devices_located_at(BUS_LOCATION);
+        std::mem::replace(&mut last, now) == now
+    });
+    last
+}
 /// The host plugged every Xbox 360 pad into ViGEmBus, so a computer with only Alluno's own
 /// drivers had no Xbox 360 pad at all.
 #[test]
@@ -334,14 +349,14 @@ fn regression_the_host_plugs_an_xbox_360_pad_on_the_alluno_bus() {
         !xinput_free_slots().is_empty(),
         "every XInput slot is taken before the test"
     );
-    let before = usb_devices_located_at(BUS_LOCATION);
+    let before = settled_usb_devices();
     let input = Input::open(Options::default()).expect("the host opens");
     let mut pad = input
         .gamepad(GamepadProfile::Xbox360)
         .expect("an Xbox 360 pad plugs");
-    assert_eq!(
-        usb_devices_located_at(BUS_LOCATION),
-        before + 1,
+    assert!(
+        wait_until(APPEAR, || usb_devices_located_at(BUS_LOCATION)
+            == before + 1),
         "the pad is a child of the Alluno bus"
     );
     let slot = u32::from(pad.slot().expect("xusb22 gave the pad a player lamp"));
@@ -386,7 +401,65 @@ fn an_xbox_360_pad_hears_rumble_from_xinput() {
         }
     ));
 }
-
+/// An Xbox One or Xbox Series pad on the bus was a HID node Windows' XInput HID filter never bound
+/// to, so a game that reads controllers through XInput did not see it. The node now carries the
+/// XInput HID hardware ids: the pad takes an XInput slot, reads back its state, which the guide
+/// report sent beside it must not clear, and hears rumble.
+#[test]
+#[ignore = "requires the AllunoVHID bus installed"]
+fn regression_xbox_one_and_series_pads_take_an_xinput_slot_and_hear_its_rumble() {
+    let state = GamepadState {
+        buttons: buttons::A | buttons::LEFT_SHOULDER,
+        left_trigger: 255,
+        thumb_lx: 32_767,
+        ..GamepadState::default()
+    };
+    let reads_back = |slot: u32| {
+        xinput_state(slot).is_some_and(|read| {
+            read.Gamepad.wButtons.0 == state.buttons
+                && read.Gamepad.bLeftTrigger == 255
+                && read.Gamepad.sThumbLX == 32_767
+        })
+    };
+    for profile in [GamepadProfile::XboxOne, GamepadProfile::XboxSeries] {
+        assert!(
+            !xinput_free_slots().is_empty(),
+            "every XInput slot is taken before the test"
+        );
+        let mut pad = VhidPad::plug(bus(), profile).expect("the pad plugs");
+        let mut slot = None;
+        assert!(
+            wait_until(APPEAR, || {
+                pad.submit(&state).expect("the pad takes the state");
+                slot = (0..4).find(|slot| reads_back(*slot));
+                slot.is_some()
+            }),
+            "{profile:?} never read back {state:?} in an XInput slot"
+        );
+        let slot = slot.expect("found");
+        let received = outputs(&mut pad);
+        let vibration = XINPUT_VIBRATION {
+            wLeftMotorSpeed: 0x8000,
+            wRightMotorSpeed: 0x4000,
+        };
+        assert_eq!(unsafe { XInputSetState(slot, &vibration) }, 0);
+        assert!(
+            heard(
+                &received,
+                &GamepadOutput::Rumble {
+                    large: 127,
+                    small: 63
+                }
+            ),
+            "{profile:?} never heard XInput's rumble"
+        );
+        drop(pad);
+        assert!(
+            wait_until(APPEAR, || !reads_back(slot)),
+            "{profile:?} kept slot {slot} after it was unplugged"
+        );
+    }
+}
 #[test]
 #[ignore = "requires the AllunoVHID bus installed"]
 fn the_bus_holds_sixteen_nodes_and_refuses_a_seventeenth() {

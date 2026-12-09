@@ -16,9 +16,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 pub use alluno_input_core::hid::wire::{
-    API_VERSION, MAX_DESCRIPTOR, MAX_DEVICES, MAX_FEATURES, MAX_REPORT, OUTPUT_KIND_FEATURE,
-    OUTPUT_KIND_REPORT, OutputHeader, PlugHeader, ReportHeader, parse_output, plug_request,
-    report_fits, report_request,
+    API_VERSION, KIND_HID, KIND_XINPUT_HID, MAX_DESCRIPTOR, MAX_DEVICES, MAX_FEATURES, MAX_REPORT,
+    OUTPUT_KIND_FEATURE, OUTPUT_KIND_REPORT, OutputHeader, PlugHeader, ReportHeader, parse_output,
+    plug_request, report_fits, report_request, xinput_plug_request,
 };
 use alluno_input_core::hid::{self, FeatureReport, Identity, PadCodec};
 use alluno_input_core::{
@@ -250,10 +250,32 @@ impl Device {
         descriptor: &[u8],
         features: &[FeatureReport],
     ) -> Result<Self> {
+        Self::plug_bytes(
+            bus,
+            descriptor,
+            plug_request(identity, descriptor, features),
+        )
+    }
+
+    /// Plugs a node as [`Device::plug`] does, under the hardware ids Windows'
+    /// XInput HID filter binds to; a bus from before that kind refuses it.
+    pub fn plug_xinput(
+        bus: Arc<Bus>,
+        identity: Identity,
+        descriptor: &[u8],
+        features: &[FeatureReport],
+    ) -> Result<Self> {
+        Self::plug_bytes(
+            bus,
+            descriptor,
+            xinput_plug_request(identity, descriptor, features),
+        )
+    }
+
+    fn plug_bytes(bus: Arc<Bus>, descriptor: &[u8], request: Vec<u8>) -> Result<Self> {
         if descriptor.is_empty() || descriptor.len() > MAX_DESCRIPTOR {
             return Err(Error::Unsupported);
         }
-        let request = plug_request(identity, descriptor, features);
         let mut out = [0u8; 4];
         let written = bus.call(IOCTL_PLUG, &request, &mut out)?;
         if written != 4 {
@@ -346,10 +368,19 @@ pub struct VhidPad {
 }
 
 impl VhidPad {
-    /// Plugs the profile's device; a profile without a HID codec is unsupported.
+    /// Plugs the profile's device; a profile without a HID codec is unsupported. An Xbox pad
+    /// plugs under the XInput HID ids, so XInput games see it, and as a plain HID node on a
+    /// bus from before that kind.
     pub fn plug(bus: Arc<Bus>, profile: GamepadProfile) -> Result<Self> {
         let codec = PadCodec::new(profile).ok_or(Error::Unsupported)?;
-        let device = Device::plug(bus, codec.identity(), codec.descriptor(), codec.features())?;
+        let (identity, descriptor, features) =
+            (codec.identity(), codec.descriptor(), codec.features());
+        let device = if codec.xinput() {
+            Device::plug_xinput(bus.clone(), identity, descriptor, features)
+                .or_else(|_| Device::plug(bus, identity, descriptor, features))?
+        } else {
+            Device::plug(bus, identity, descriptor, features)?
+        };
         Ok(Self {
             device,
             codec: Arc::new(Mutex::new(codec)),
@@ -363,11 +394,11 @@ impl Gamepad for VhidPad {
             let mut codec = self.codec.lock().unwrap();
             (codec.encode(state), codec.follow_up(state))
         };
-        self.device.input(&report)?;
-        match follow_up {
-            Some(extra) => self.device.input(&extra),
-            None => Ok(()),
+        // Windows' XInput HID filter reads every input report as the main one, so that goes last.
+        if let Some(extra) = follow_up {
+            self.device.input(&extra)?;
         }
+        self.device.input(&report)
     }
 
     fn on_output(&mut self, mut sink: OutputSink) -> Result<()> {

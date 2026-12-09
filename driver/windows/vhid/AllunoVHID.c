@@ -131,6 +131,41 @@ VOID VhidEvtFileCleanup(WDFFILEOBJECT FileObject)
 // Slots
 // ============================================================================
 
+/*
+ * The hardware ids of an XInput HID slot, a multi-string: the plugged identity and the generic
+ * XInput HID id, each with the IG_00 interface mark xinputhid.inf matches. The Virtual HID
+ * Framework puts its own id ahead of them, and HID class derives the node's ids from all three.
+ */
+static NTSTATUS VhidXinputHardwareIds(PVHID_SLOT Slot, USHORT VendorId, USHORT ProductId, PUSHORT Length)
+{
+    PWCHAR      cursor = Slot->HardwareIds;
+    PWCHAR      end = NULL;
+    size_t      remaining = RTL_NUMBER_OF(Slot->HardwareIds);
+    NTSTATUS    status;
+
+    RtlZeroMemory(Slot->HardwareIds, sizeof(Slot->HardwareIds));
+
+    status = RtlStringCchPrintfExW(cursor, remaining, &end, &remaining, 0,
+        L"VHF\\VID_%04X&PID_%04X&IG_00", VendorId, ProductId);
+    if (!NT_SUCCESS(status))
+        return status;
+    cursor = end + 1;
+    remaining -= 1;
+
+    if (VendorId != 0x045E || ProductId != 0x02FF) {
+        status = RtlStringCchCopyExW(cursor, remaining, VHID_XINPUT_GENERIC_ID, &end, &remaining, 0);
+        if (!NT_SUCCESS(status))
+            return status;
+        cursor = end + 1;
+        remaining -= 1;
+    }
+    if (remaining < 1)
+        return STATUS_BUFFER_TOO_SMALL;
+
+    *Length = (USHORT)(((cursor - Slot->HardwareIds) + 1) * sizeof(WCHAR));
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS VhidPlug(
     PVHID_DEVICE_CONTEXT Context,
     WDFFILEOBJECT        Owner,
@@ -153,11 +188,11 @@ static NTSTATUS VhidPlug(
     RtlCopyMemory(&header, cursor, sizeof(header));
     cursor += sizeof(header);
 
-    if (header.Kind != VHID_KIND_HID && header.Kind != VHID_KIND_XUSB)
+    if (header.Kind != VHID_KIND_HID && header.Kind != VHID_KIND_XUSB && header.Kind != VHID_KIND_XINPUT_HID)
         return STATUS_INVALID_PARAMETER;
     if (header.Kind == VHID_KIND_XUSB && (header.DescriptorLength != 0 || header.FeatureCount != 0))
         return STATUS_INVALID_PARAMETER;
-    if (header.Kind == VHID_KIND_HID && (header.DescriptorLength == 0 || header.DescriptorLength > VHID_MAX_DESCRIPTOR))
+    if (header.Kind != VHID_KIND_XUSB && (header.DescriptorLength == 0 || header.DescriptorLength > VHID_MAX_DESCRIPTOR))
         return STATUS_INVALID_PARAMETER;
     if (header.FeatureCount > VHID_MAX_FEATURES)
         return STATUS_INVALID_PARAMETER;
@@ -242,6 +277,15 @@ static NTSTATUS VhidPlug(
     config.VersionNumber = header.VersionNumber;
     config.InstanceID = slot->InstanceId;
     config.InstanceIDLength = instanceId.Length + sizeof(WCHAR);
+    if (header.Kind == VHID_KIND_XINPUT_HID) {
+        USHORT hardwareIdsLength = 0;
+
+        status = VhidXinputHardwareIds(slot, header.VendorId, header.ProductId, &hardwareIdsLength);
+        if (!NT_SUCCESS(status))
+            goto fail;
+        config.HardwareIDs = slot->HardwareIds;
+        config.HardwareIDsLength = hardwareIdsLength;
+    }
     config.EvtVhfAsyncOperationGetFeature = VhidEvtGetFeature;
     config.EvtVhfAsyncOperationSetFeature = VhidEvtSetFeature;
     config.EvtVhfAsyncOperationWriteReport = VhidEvtWriteReport;
