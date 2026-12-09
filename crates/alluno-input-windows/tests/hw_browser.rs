@@ -8,6 +8,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
@@ -130,14 +131,38 @@ fn answer(stream: TcpStream, shared: &Mutex<Shared>) -> std::io::Result<()> {
     )
 }
 
-/// The browser window the checks read through, closed with its whole process tree.
-struct Browser(Child);
+/// The browser window the checks read through, closed with every process on its profile, since
+/// the browser hands itself off to another process when it starts, and its profile then removed.
+struct Browser {
+    child: Child,
+    profile: PathBuf,
+}
 
 impl Drop for Browser {
     fn drop(&mut self) {
         let _ = Command::new("taskkill")
-            .args(["/PID", &self.0.id().to_string(), "/T", "/F"])
+            .args(["/PID", &self.child.id().to_string(), "/T", "/F"])
             .output();
+        let name = self
+            .profile
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let _ = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!(
+                    "Get-CimInstance Win32_Process | Where-Object {{ $_.ProcessId -ne $PID -and $_.CommandLine -like '*{name}*' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}"
+                ),
+            ])
+            .output();
+        let until = Instant::now() + Duration::from_secs(10);
+        while self.profile.exists() && Instant::now() < until {
+            if std::fs::remove_dir_all(&self.profile).is_err() {
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        }
     }
 }
 
@@ -243,8 +268,8 @@ fn every_pad_profile_reaches_a_browser_as_a_standard_gamepad() {
     });
     let browser = std::env::var("BROWSER").unwrap_or_else(|_| EDGE.to_string());
     let profile_dir = std::env::temp_dir().join(format!("alluno-pads-{}", std::process::id()));
-    let _browser = Browser(
-        Command::new(&browser)
+    let _browser = Browser {
+        child: Command::new(&browser)
             .arg(format!("--user-data-dir={}", profile_dir.display()))
             .args([
                 "--no-first-run",
@@ -254,7 +279,8 @@ fn every_pad_profile_reaches_a_browser_as_a_standard_gamepad() {
             .arg(format!("http://127.0.0.1:{port}/"))
             .spawn()
             .expect("the browser starts"),
-    );
+        profile: profile_dir,
+    };
     std::thread::sleep(Duration::from_secs(5));
     let input = Input::open(Options::default()).expect("the host opens");
     let mut wrong = Vec::new();
