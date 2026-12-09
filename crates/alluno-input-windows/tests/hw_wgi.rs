@@ -1,7 +1,8 @@
 //! Guards every pad profile against Windows.Gaming.Input, which Xbox PC games, GameInput and
 //! browsers read Xbox controllers through: each pad the host plugs must show up as a raw game
 //! controller, the Xbox ones as gamepads with their buttons, sticks and triggers, and a gamepad's
-//! vibration must reach the host. Needs the AllunoVHID bus and a desktop session.
+//! vibration must reach the host. Needs the AllunoVHID bus and a desktop session; run it without
+//! administrator rights, as games run, to check the One and Series vibration too.
 //! Run: cargo test -p alluno-input-windows --test hw_wgi -- --ignored --nocapture --test-threads=1
 
 #![cfg(target_os = "windows")]
@@ -13,9 +14,11 @@ use alluno_input_core::{GamepadOutput, GamepadProfile, GamepadState, Host, Optio
 use alluno_input_windows::Input;
 use windows::Foundation::EventHandler;
 use windows::Gaming::Input::{Gamepad, GamepadVibration, RawGameController};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, MSG,
     PM_REMOVE, PeekMessageW, RegisterClassW, SW_SHOW, SetForegroundWindow, ShowWindow,
@@ -112,12 +115,34 @@ fn pressed() -> GamepadState {
     }
 }
 
+/// Whether this process runs with administrator rights.
+fn elevated() -> bool {
+    let mut token = HANDLE::default();
+    let mut elevation = TOKEN_ELEVATION::default();
+    let mut length = 0u32;
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+            return false;
+        }
+        let read = GetTokenInformation(
+            token,
+            TokenElevation,
+            Some(std::ptr::from_mut(&mut elevation).cast()),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut length,
+        );
+        let _ = CloseHandle(token);
+        read.is_ok() && elevation.TokenIsElevated != 0
+    }
+}
+
 /// Whether Windows.Gaming.Input takes a profile for a gamepad, and whether a gamepad's vibration
-/// reaches the bus: One and Series pads hear XInput's vibration but not this API's.
-fn expected(profile: GamepadProfile) -> (bool, bool) {
+/// reaches the bus: Windows sends this API's vibration to a One or Series pad only from an app
+/// without administrator rights, while XInput's reaches it either way.
+fn expected(profile: GamepadProfile, elevated: bool) -> (bool, bool) {
     match profile {
         GamepadProfile::Xbox360 => (true, true),
-        GamepadProfile::XboxOne | GamepadProfile::XboxSeries => (true, false),
+        GamepadProfile::XboxOne | GamepadProfile::XboxSeries => (true, !elevated),
         _ => (false, false),
     }
 }
@@ -138,10 +163,14 @@ fn every_pad_profile_reaches_windows_gaming_input() {
     if !in_front {
         println!("this window is not in front, so gamepad readings go unchecked");
     }
+    let elevated = elevated();
+    if elevated {
+        println!("this process runs as administrator, so One and Series vibration goes unchecked");
+    }
     let input = Input::open(Options::default()).expect("the host opens");
     let mut wrong = Vec::new();
     for profile in GamepadProfile::ALL.iter().copied() {
-        let (is_gamepad, vibrates) = expected(profile);
+        let (is_gamepad, vibrates) = expected(profile, elevated);
         let before = raw_ids();
         let mut pad = input.gamepad(profile).expect("the profile plugs");
         let (tx, outputs) = channel();
