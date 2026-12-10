@@ -158,9 +158,9 @@ fn the_pad_codecs_are_only_for_hid_profiles() {
 
 #[test]
 fn an_xbox_node_carries_the_bluetooth_layout_and_its_guide_button_apart() {
-    let mut codec = PadCodec::new(GamepadProfile::XboxSeries).unwrap();
+    let mut codec = PadCodec::new(GamepadProfile::XboxOne).unwrap();
     assert_eq!(codec.identity().vendor, 0x045E);
-    assert_eq!(codec.identity().product, 0x0B13);
+    assert_eq!(codec.identity().product, 0x02FD);
     let report = codec.encode(&full_state());
     assert_eq!(report[0], 0x01);
     assert_eq!(&report[1..3], &u16::MAX.to_le_bytes(), "left x full right");
@@ -684,6 +684,66 @@ fn regression_the_generic_pad_numbers_its_buttons_for_the_linux_gamepad_codes() 
             assert_eq!(codec.linux_descriptor(), codec.descriptor(), "{profile:?}");
         }
     }
+}
+
+#[test]
+fn regression_the_xbox_one_sends_view_on_the_ac_back_bit_its_firmware_uses() {
+    let view = GamepadState {
+        buttons: buttons::BACK,
+        ..GamepadState::default()
+    };
+    let mut one = PadCodec::new(GamepadProfile::XboxOne).expect("a HID profile");
+    let report = one.encode(&view);
+    assert_eq!((report[15], report[16]), (0x00, 0x01));
+    assert!(
+        one.descriptor()
+            .windows(3)
+            .any(|item| item == [0x0A, 0x24, 0x02])
+    );
+    assert!(
+        !one.descriptor()
+            .windows(3)
+            .any(|item| item == [0x0A, 0xB2, 0x00])
+    );
+    let mut series = PadCodec::new(GamepadProfile::XboxSeries).expect("a HID profile");
+    let report = series.encode(&view);
+    assert_eq!((report[15], report[16]), (0x04, 0x00));
+    assert!(
+        series
+            .descriptor()
+            .windows(3)
+            .any(|item| item == [0x0A, 0xB2, 0x00])
+    );
+    assert!(
+        !series
+            .descriptor()
+            .windows(3)
+            .any(|item| item == [0x0A, 0x24, 0x02])
+    );
+}
+
+#[test]
+fn regression_the_xbox_series_sends_its_guide_button_in_the_main_report_only() {
+    let guide = GamepadState {
+        buttons: buttons::GUIDE,
+        ..GamepadState::default()
+    };
+    let mut series = PadCodec::new(GamepadProfile::XboxSeries).expect("a HID profile");
+    assert_ne!(series.encode(&guide)[15] & 0x10, 0);
+    assert!(series.follow_up(&guide).is_none());
+    assert!(series.follow_up(&GamepadState::default()).is_none());
+    assert!(
+        !series
+            .descriptor()
+            .windows(3)
+            .any(|item| item == [0x0A, 0x23, 0x02])
+    );
+    let one = PadCodec::new(GamepadProfile::XboxOne).expect("a HID profile");
+    assert!(
+        one.descriptor()
+            .windows(3)
+            .any(|item| item == [0x0A, 0x23, 0x02])
+    );
 }
 
 #[test]
