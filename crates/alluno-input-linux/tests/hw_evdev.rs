@@ -376,6 +376,7 @@ fn every_pad_profile_reaches_the_kernel_as_its_controller() {
             wrong.push(format!("{profile:?}: keys {:?} down at rest", rest.0));
         }
         let (seen, lines) = sweep(
+            &controls::controls(),
             |state| pad.submit(state).expect("a report"),
             || moved(&rest, &device.snapshot(&main.axes)),
             |control| {

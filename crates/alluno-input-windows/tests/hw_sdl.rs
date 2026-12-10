@@ -1,10 +1,15 @@
 //! Guards every pad profile against SDL, the library most games and Steam read controllers
-//! through: each pad the host plugs must reach SDL as the controller it claims to be, with its
-//! buttons, sticks and triggers where SDL maps them, and SDL's rumble, light bar and player lights
-//! must reach the host. Needs the AllunoVHID bus and SDL3.dll at `SDL3_DLL`.
+//! through: each pad the host plugs must reach SDL as the controller it claims to be, every button,
+//! trigger and stick direction, pressed alone, must move exactly the button or axis SDL maps to its
+//! place, and SDL's rumble, light bar and player lights must reach the host. Needs the AllunoVHID
+//! bus, SDL3.dll at `SDL3_DLL` and the Xbox Game Bar's controller button off, as the Game Bar takes
+//! the controllers while it is open; run it after the checks that need their window in front, as
+//! the Xbox button can also bring up Steam's Big Picture.
 //! Run: cargo test -p alluno-input-windows --test hw_sdl -- --ignored --nocapture --test-threads=1
 
 #![cfg(target_os = "windows")]
+
+mod controls;
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::sync::mpsc::{Receiver, channel};
@@ -12,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use alluno_input_core::{GamepadOutput, GamepadProfile, GamepadState, Host, Options, buttons};
 use alluno_input_windows::Input;
+use controls::{Change, Control, sweep};
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::core::{HSTRING, PCSTR};
@@ -36,6 +42,14 @@ const BUTTON_NAMES: [&str; 15] = [
     "down",
     "left",
     "right",
+];
+const AXIS_NAMES: [&str; 6] = [
+    "left x",
+    "left y",
+    "right x",
+    "right y",
+    "left trigger",
+    "right trigger",
 ];
 const TYPE_NAMES: [&str; 13] = [
     "unknown",
@@ -69,6 +83,7 @@ struct Sdl {
     vendor_for_id: unsafe extern "C" fn(JoystickId) -> u16,
     product_for_id: unsafe extern "C" fn(JoystickId) -> u16,
     type_for_id: unsafe extern "C" fn(JoystickId) -> c_int,
+    mapping_for_id: unsafe extern "C" fn(JoystickId) -> *mut c_char,
     open: unsafe extern "C" fn(JoystickId) -> GamepadHandle,
     close: unsafe extern "C" fn(GamepadHandle),
     button: unsafe extern "C" fn(GamepadHandle, c_int) -> bool,
@@ -109,6 +124,7 @@ impl Sdl {
             vendor_for_id: entry(module, "SDL_GetJoystickVendorForID"),
             product_for_id: entry(module, "SDL_GetJoystickProductForID"),
             type_for_id: entry(module, "SDL_GetGamepadTypeForID"),
+            mapping_for_id: entry(module, "SDL_GetGamepadMappingForID"),
             open: entry(module, "SDL_OpenGamepad"),
             close: entry(module, "SDL_CloseGamepad"),
             button: entry(module, "SDL_GetGamepadButton"),
@@ -188,6 +204,14 @@ impl Sdl {
                 product: (self.product_for_id)(id),
                 kind: (self.type_for_id)(id),
                 gamepad: (self.is_gamepad)(id),
+                mapping: {
+                    let mapping = (self.mapping_for_id)(id);
+                    let owned = text(mapping);
+                    if !mapping.is_null() {
+                        (self.free)(mapping.cast());
+                    }
+                    owned
+                },
             }
         }
     }
@@ -213,6 +237,7 @@ struct Seen {
     product: u16,
     kind: c_int,
     gamepad: bool,
+    mapping: String,
 }
 
 impl Seen {
@@ -243,57 +268,98 @@ fn heard(outputs: &Receiver<GamepadOutput>, sdl: &Sdl, time: Duration) -> Vec<Ga
     outputs.try_iter().collect()
 }
 
-fn pressed() -> GamepadState {
-    GamepadState {
-        buttons: buttons::A
-            | buttons::DPAD_UP
-            | buttons::LEFT_SHOULDER
-            | buttons::START
-            | buttons::GUIDE,
-        left_trigger: 0,
-        right_trigger: 255,
-        thumb_lx: i16::MAX,
-        thumb_ly: 0,
-        thumb_rx: 0,
-        thumb_ry: i16::MIN,
+/// What moved between two readings of one gamepad.
+fn moved(rest: &(Vec<&'static str>, [i16; 6]), now: &(Vec<&'static str>, [i16; 6])) -> Change {
+    let mut change: Change = Vec::new();
+    for name in &now.0 {
+        if !rest.0.contains(name) {
+            change.push((format!("button {name}"), 1));
+        }
+    }
+    for name in &rest.0 {
+        if !now.0.contains(name) {
+            change.push((format!("button {name}"), -1));
+        }
+    }
+    for (axis, name) in AXIS_NAMES.iter().enumerate() {
+        let delta = i32::from(now.1[axis]) - i32::from(rest.1[axis]);
+        if delta.abs() > 16384 {
+            change.push((format!("axis {name}"), delta.signum() as i8));
+        }
+    }
+    change.sort();
+    change
+}
+
+/// The SDL button each of the pad's buttons must reach, by place.
+fn sdl_button(bit: u16) -> &'static str {
+    match bit {
+        buttons::A => "south",
+        buttons::B => "east",
+        buttons::X => "west",
+        buttons::Y => "north",
+        buttons::BACK => "back",
+        buttons::GUIDE => "guide",
+        buttons::START => "start",
+        buttons::LEFT_THUMB => "left stick",
+        buttons::RIGHT_THUMB => "right stick",
+        buttons::LEFT_SHOULDER => "left shoulder",
+        buttons::RIGHT_SHOULDER => "right shoulder",
+        buttons::DPAD_UP => "up",
+        buttons::DPAD_DOWN => "down",
+        buttons::DPAD_LEFT => "left",
+        _ => "right",
     }
 }
 
-/// What SDL must make of one profile.
+/// What SDL must see move for one control: its button, its trigger, or its stick's axis, with y
+/// growing downward.
+fn sdl_wants(control: Control) -> Option<Change> {
+    let one = |name: String, way: i8| Some(vec![(name, way)]);
+    let stick = |side: &str, x: i16, y: i16| {
+        if x != 0 {
+            one(format!("axis {side} x"), x.signum() as i8)
+        } else {
+            one(format!("axis {side} y"), -(y.signum() as i8))
+        }
+    };
+    match control {
+        Control::Button(bit) => one(format!("button {}", sdl_button(bit)), 1),
+        Control::LeftTrigger => one("axis left trigger".into(), 1),
+        Control::RightTrigger => one("axis right trigger".into(), 1),
+        Control::LeftStick(x, y) => stick("left", x, y),
+        Control::RightStick(x, y) => stick("right", x, y),
+    }
+}
+
+/// What SDL must make of one profile; to SDL on Windows the generic pad is a plain joystick.
 struct Expected {
     kind: &'static str,
     gamepad: bool,
-    guide: bool,
     light_bar: bool,
     player_lamps: bool,
 }
 
 fn expected(profile: GamepadProfile) -> Expected {
-    let pad = |kind, guide, light_bar, player_lamps| Expected {
+    let pad = |kind, light_bar, player_lamps| Expected {
         kind,
         gamepad: true,
-        guide,
         light_bar,
         player_lamps,
     };
     match profile {
-        GamepadProfile::Xbox360 => pad("xbox 360", true, false, false),
-        GamepadProfile::XboxOne | GamepadProfile::XboxSeries => pad("xbox one", true, false, false),
-        GamepadProfile::DualShock4 => pad("ps4", true, true, false),
-        GamepadProfile::DualSense => pad("ps5", true, true, true),
-        GamepadProfile::SwitchPro => pad("switch pro", true, false, true),
+        GamepadProfile::Xbox360 => pad("xbox 360", false, false),
+        GamepadProfile::XboxOne | GamepadProfile::XboxSeries => pad("xbox one", false, false),
+        GamepadProfile::DualShock4 => pad("ps4", true, false),
+        GamepadProfile::DualSense => pad("ps5", true, true),
+        GamepadProfile::SwitchPro => pad("switch pro", false, true),
         _ => Expected {
             kind: "standard",
             gamepad: false,
-            guide: false,
             light_bar: false,
             player_lamps: false,
         },
     }
-}
-
-fn near(value: i16, wanted: i16) -> bool {
-    (i32::from(value) - i32::from(wanted)).abs() <= 512
 }
 
 #[test]
@@ -331,6 +397,7 @@ fn every_pad_profile_reaches_sdl_as_its_controller() {
             seen.gamepad,
             seen.path
         );
+        println!("   mapping {}", seen.mapping);
         if seen.kind_name() != wanted.kind || seen.gamepad != wanted.gamepad {
             wrong.push(format!(
                 "{profile:?}: SDL took it for {} (gamepad {}), not {}",
@@ -348,33 +415,21 @@ fn every_pad_profile_reaches_sdl_as_its_controller() {
         assert!(!handle.is_null(), "SDL_OpenGamepad: {}", sdl.last_error());
         sdl.pump(SETTLE);
         let _ = outputs.try_iter().count();
-        pad.submit(&pressed()).expect("a pressed report");
-        sdl.pump(SETTLE);
-        let (down, axes) = read(&sdl, handle);
-        let mut buttons_wanted = vec!["south", "start", "left shoulder", "up"];
-        if wanted.guide {
-            buttons_wanted.push("guide");
+        let rest = read(&sdl, handle);
+        if !rest.0.is_empty() || rest.1.iter().any(|axis| axis.unsigned_abs() > 1024) {
+            wrong.push(format!("{profile:?}: at rest {rest:?}"));
         }
-        let mut sorted = down.clone();
-        sorted.sort_unstable();
-        buttons_wanted.sort_unstable();
-        if sorted != buttons_wanted {
-            wrong.push(format!(
-                "{profile:?}: buttons {down:?}, not {buttons_wanted:?}"
-            ));
-        }
-        if !(near(axes[0], i16::MAX) && near(axes[3], i16::MAX) && near(axes[5], i16::MAX)) {
-            wrong.push(format!(
-                "{profile:?}: left x, right y and right trigger read {axes:?}"
-            ));
-        }
-        pad.submit(&GamepadState::default())
-            .expect("a neutral report");
-        sdl.pump(SETTLE);
-        let (down, axes) = read(&sdl, handle);
-        if !down.is_empty() || axes.iter().any(|axis| !near(*axis, 0)) {
-            wrong.push(format!("{profile:?}: at rest {down:?} {axes:?}"));
-        }
+        let (_, lines) = sweep(
+            &controls::controls(),
+            |state| pad.submit(state).expect("a report"),
+            || {
+                sdl.pump(Duration::from_millis(20));
+                moved(&rest, &read(&sdl, handle))
+            },
+            sdl_wants,
+        );
+        wrong.extend(lines.into_iter().map(|line| format!("{profile:?}: {line}")));
+        let _ = outputs.try_iter().count();
         unsafe { (sdl.rumble)(handle, 0xFFFF, 0x8000, 1000) };
         let rumble = heard(&outputs, &sdl, SETTLE);
         if !rumble.iter().any(|output| {

@@ -99,18 +99,19 @@ pub fn settle<T>(mut read: impl FnMut() -> T, done: impl Fn(&T) -> bool, time: D
     }
 }
 
-/// Presses each control alone and lets it go, with `change` reading what moved since the pad sat
-/// at rest, and returns what each control moved beside a line for everything wrong. A control must
-/// move exactly what `wants` names, or anything when it names nothing, no two controls may move
-/// the same thing, and every release must bring the pad back to rest.
+/// Presses each of `controls` alone and lets it go, with `change` reading what moved since the pad
+/// sat at rest, and returns what each control moved beside a line for everything wrong. A control
+/// must move exactly what `wants` names, or anything when it names nothing, no two controls may
+/// move the same thing, and every release must bring the pad back to rest.
 pub fn sweep(
+    controls: &[Control],
     mut submit: impl FnMut(&GamepadState),
     mut change: impl FnMut() -> Change,
     wants: impl Fn(Control) -> Option<Change>,
 ) -> (Vec<(Control, Change)>, Vec<String>) {
     let mut wrong = Vec::new();
     let mut seen: Vec<(Control, Change)> = Vec::new();
-    for control in controls() {
+    for &control in controls {
         let want = wants(control);
         submit(&control.state());
         let got = settle(
