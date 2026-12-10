@@ -722,7 +722,7 @@ fn regression_switch_rumble_from_sdl_decodes_to_the_strengths_sent() {
 }
 
 #[test]
-fn switch_rumble_from_hid_nintendo_keeps_its_strength_on_the_strong_side() {
+fn regression_switch_rumble_from_hid_nintendo_keeps_each_motor_on_its_side() {
     let mut codec = switch_pro_with_rumble();
     let mut rumble = vec![0u8; 10];
     rumble[0] = 0x10;
@@ -732,7 +732,15 @@ fn switch_rumble_from_hid_nintendo_keeps_its_strength_on_the_strong_side() {
         codec.decode(&rumble).outputs,
         vec![GamepadOutput::Rumble {
             large: 255,
-            small: 255
+            small: 0
+        }]
+    );
+    rumble[6..10].copy_from_slice(&[0x74, 0x88, 0x32, 0x62]);
+    assert_eq!(
+        codec.decode(&rumble).outputs,
+        vec![GamepadOutput::Rumble {
+            large: 255,
+            small: 128
         }]
     );
 }

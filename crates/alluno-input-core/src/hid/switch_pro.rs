@@ -383,10 +383,12 @@ impl Codec {
         }
         let (left_low, left_high) = bands(&data[0..4]);
         let (right_low, right_high) = bands(&data[4..8]);
-        decoded.outputs.push(GamepadOutput::Rumble {
-            large: left_low.max(right_low),
-            small: left_high.max(right_high),
-        });
+        let (large, small) = if left_low == left_high && right_low == right_high {
+            (left_low, right_low)
+        } else {
+            (left_low.max(right_low), left_high.max(right_high))
+        };
+        decoded.outputs.push(GamepadOutput::Rumble { large, small });
     }
 
     fn usb(&mut self, report: &[u8], decoded: &mut Decoded) {
@@ -438,8 +440,9 @@ const AMPLITUDES: [u16; 101] = [
     60268, 61588, 62936, 64315, 65535,
 ];
 
-/// The low and high band strengths a four-byte motor block encodes, 0..=255 each: the strong and
-/// the weak rumble, which SDL sends on both motors and `hid-nintendo` on the left and right one.
+/// The low and high band strengths a four-byte motor block encodes, 0..=255 each. SDL sends the
+/// strong rumble on both motors' low band and the weak one on their high band; `hid-nintendo`
+/// sends the strong rumble on both bands of the left motor and the weak one on the right motor.
 ///
 /// The high band's amplitude code is byte 1 halved (0..=100); the low band's is byte 3 above 0x40
 /// doubled, plus the ninth bit in byte 2's top bit.
