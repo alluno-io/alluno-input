@@ -89,6 +89,12 @@ impl PadCodec {
         matches!(self.inner, Inner::Xbox(_))
     }
 
+    /// Whether the real controller reaches the computer only over Bluetooth, which its identity
+    /// names: the Xbox One and Xbox Series layouts.
+    pub fn bluetooth(&self) -> bool {
+        matches!(self.inner, Inner::Xbox(_))
+    }
+
     /// The vendor, product and version the device announces.
     pub fn identity(&self) -> Identity {
         match &self.inner {

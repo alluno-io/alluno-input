@@ -616,6 +616,61 @@ fn only_the_xbox_layouts_are_read_by_xinput() {
     }
 }
 
+#[test]
+fn regression_xbox_rumble_follows_the_actuators_the_report_enables() {
+    let mut codec = PadCodec::new(GamepadProfile::XboxSeries).expect("a HID profile");
+    assert_eq!(
+        codec
+            .decode(&[0x03, 0x03, 0, 0, 100, 50, 0xFF, 0, 0xFF])
+            .outputs,
+        vec![GamepadOutput::Rumble {
+            large: 255,
+            small: 127
+        }]
+    );
+    assert_eq!(
+        codec
+            .decode(&[0x03, 0x0C, 40, 80, 100, 50, 0xFF, 0, 0xFF])
+            .outputs,
+        vec![
+            GamepadOutput::Rumble { large: 0, small: 0 },
+            GamepadOutput::TriggerRumble {
+                left: 102,
+                right: 204
+            },
+        ]
+    );
+    assert_eq!(
+        codec
+            .decode(&[0x03, 0x04, 40, 80, 0, 0, 0xFF, 0, 0xFF])
+            .outputs,
+        vec![
+            GamepadOutput::Rumble { large: 0, small: 0 },
+            GamepadOutput::TriggerRumble {
+                left: 0,
+                right: 204
+            },
+        ]
+    );
+}
+
+#[test]
+fn regression_only_the_xbox_layouts_announce_bluetooth() {
+    for &profile in GamepadProfile::ALL {
+        let Some(codec) = PadCodec::new(profile) else {
+            continue;
+        };
+        assert_eq!(
+            codec.bluetooth(),
+            matches!(
+                profile,
+                GamepadProfile::XboxOne | GamepadProfile::XboxSeries
+            ),
+            "{profile:?}"
+        );
+    }
+}
+
 fn switch_pro_with_rumble() -> PadCodec {
     let mut codec = PadCodec::new(GamepadProfile::SwitchPro).unwrap();
     let mut enable = vec![0u8; 12];

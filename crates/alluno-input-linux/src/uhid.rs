@@ -34,6 +34,8 @@ pub const UHID_OUTPUT_REPORT: u8 = 1;
 pub const UHID_INPUT_REPORT: u8 = 2;
 
 pub const BUS_USB: u16 = 0x03;
+/// The Bluetooth bus type.
+pub const BUS_BLUETOOTH: u16 = 0x05;
 
 /// The largest descriptor or report the kernel ABI carries.
 pub const UHID_DATA_MAX: usize = 4096;
@@ -176,8 +178,8 @@ pub struct Device {
 }
 
 impl Device {
-    /// Creates the node with a name, an identity and a report descriptor.
-    pub fn create(name: &str, identity: Identity, descriptor: &[u8]) -> Result<Self> {
+    /// Creates the node with a name, a bus type, an identity and a report descriptor.
+    pub fn create(name: &str, bus: u16, identity: Identity, descriptor: &[u8]) -> Result<Self> {
         if descriptor.is_empty() || descriptor.len() > UHID_DATA_MAX {
             return Err(Error::Unsupported);
         }
@@ -190,7 +192,7 @@ impl Device {
         let phys = b"alluno-input";
         create.phys[..phys.len()].copy_from_slice(phys);
         create.rd_size = descriptor.len() as u16;
-        create.bus = BUS_USB;
+        create.bus = bus;
         create.vendor = u32::from(identity.vendor);
         create.product = u32::from(identity.product);
         create.version = u32::from(identity.version);
