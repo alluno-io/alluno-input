@@ -18,8 +18,8 @@ const EV_UINPUT: u16 = 0x0101;
 
 const BTN_SOUTH: u16 = 0x130;
 const BTN_EAST: u16 = 0x131;
-const BTN_NORTH: u16 = 0x133;
-const BTN_WEST: u16 = 0x134;
+const BTN_X: u16 = 0x133;
+const BTN_Y: u16 = 0x134;
 const BTN_TL: u16 = 0x136;
 const BTN_TR: u16 = 0x137;
 const BTN_SELECT: u16 = 0x13a;
@@ -27,6 +27,22 @@ const BTN_START: u16 = 0x13b;
 const BTN_MODE: u16 = 0x13c;
 const BTN_THUMBL: u16 = 0x13d;
 const BTN_THUMBR: u16 = 0x13e;
+
+/// The key each button sends on the Xbox 360 pad, the one the kernel's xpad driver gives the real
+/// controller's, `BTN_X` and `BTN_Y` included.
+pub const XBOX360_KEYS: [(u16, u16); 11] = [
+    (xbuttons::A, BTN_SOUTH),
+    (xbuttons::B, BTN_EAST),
+    (xbuttons::X, BTN_X),
+    (xbuttons::Y, BTN_Y),
+    (xbuttons::LB, BTN_TL),
+    (xbuttons::RB, BTN_TR),
+    (xbuttons::BACK, BTN_SELECT),
+    (xbuttons::START, BTN_START),
+    (xbuttons::GUIDE, BTN_MODE),
+    (xbuttons::LTHUMB, BTN_THUMBL),
+    (xbuttons::RTHUMB, BTN_THUMBR),
+];
 
 const DS4_BTN_SQUARE: u16 = 0x130;
 const DS4_BTN_CROSS: u16 = 0x131;
@@ -318,12 +334,9 @@ impl UinputGamepad {
         unsafe {
             ioctl_val(fd, UI_SET_EVBIT, "UI_SET_EVBIT", EV_KEY as libc::c_ulong)?;
 
-            let buttons: &[u16] = match kind {
-                GamepadKind::Xbox360 => &[
-                    BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_SELECT,
-                    BTN_START, BTN_MODE, BTN_THUMBL, BTN_THUMBR,
-                ],
-                GamepadKind::DualShock4 => &[
+            let buttons: Vec<u16> = match kind {
+                GamepadKind::Xbox360 => XBOX360_KEYS.iter().map(|(_, key)| *key).collect(),
+                GamepadKind::DualShock4 => vec![
                     DS4_BTN_SQUARE,
                     DS4_BTN_CROSS,
                     DS4_BTN_CIRCLE,
@@ -339,7 +352,7 @@ impl UinputGamepad {
                     DS4_BTN_PS,
                 ],
             };
-            for &btn in buttons {
+            for btn in buttons {
                 ioctl_val(fd, UI_SET_KEYBIT, "UI_SET_KEYBIT", btn as libc::c_ulong)?;
             }
 
@@ -465,17 +478,9 @@ impl UinputGamepad {
 
         match self.kind {
             GamepadKind::Xbox360 => {
-                self.send_event(EV_KEY, BTN_SOUTH, pressed(xbuttons::A))?;
-                self.send_event(EV_KEY, BTN_EAST, pressed(xbuttons::B))?;
-                self.send_event(EV_KEY, BTN_WEST, pressed(xbuttons::X))?;
-                self.send_event(EV_KEY, BTN_NORTH, pressed(xbuttons::Y))?;
-                self.send_event(EV_KEY, BTN_TL, pressed(xbuttons::LB))?;
-                self.send_event(EV_KEY, BTN_TR, pressed(xbuttons::RB))?;
-                self.send_event(EV_KEY, BTN_SELECT, pressed(xbuttons::BACK))?;
-                self.send_event(EV_KEY, BTN_START, pressed(xbuttons::START))?;
-                self.send_event(EV_KEY, BTN_MODE, pressed(xbuttons::GUIDE))?;
-                self.send_event(EV_KEY, BTN_THUMBL, pressed(xbuttons::LTHUMB))?;
-                self.send_event(EV_KEY, BTN_THUMBR, pressed(xbuttons::RTHUMB))?;
+                for (button, key) in XBOX360_KEYS {
+                    self.send_event(EV_KEY, key, pressed(button))?;
+                }
 
                 self.send_event(EV_ABS, ABS_X, report.thumb_lx as i32)?;
                 self.send_event(EV_ABS, ABS_Y, -(report.thumb_ly as i32))?;
