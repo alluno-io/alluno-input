@@ -123,6 +123,11 @@ fn every_pad_descriptor_matches_its_codec() {
             report[0]
         );
         assert_eq!(
+            parse(codec.linux_descriptor()),
+            layout,
+            "{profile:?} lays out the same reports on Linux"
+        );
+        assert_eq!(
             layout.largest_output(),
             codec.output_len(),
             "{profile:?} output length"
@@ -613,6 +618,71 @@ fn only_the_xbox_layouts_are_read_by_xinput() {
             ),
             "{profile:?}"
         );
+    }
+}
+
+/// The button usages a descriptor declares one by one, in report order.
+fn button_usages(descriptor: &[u8]) -> Vec<u32> {
+    let mut usages = Vec::new();
+    let mut page = 0u32;
+    let mut at = 0usize;
+    while at < descriptor.len() {
+        let prefix = descriptor[at];
+        let size = match prefix & 0x03 {
+            3 => 4,
+            n => n as usize,
+        };
+        let value = descriptor[at + 1..at + 1 + size]
+            .iter()
+            .rev()
+            .fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte));
+        match prefix & 0xFC {
+            0x04 => page = value,
+            0x08 if page == 0x09 => usages.push(value),
+            _ => {}
+        }
+        at += 1 + size;
+    }
+    usages
+}
+
+#[test]
+fn regression_the_generic_pad_numbers_its_buttons_for_the_linux_gamepad_codes() {
+    let mut codec = PadCodec::new(GamepadProfile::GenericHid).expect("a HID profile");
+    assert_eq!(
+        button_usages(codec.linux_descriptor()),
+        [1, 2, 4, 5, 7, 8, 11, 12, 13, 14, 15]
+    );
+    let order = [
+        buttons::A,
+        buttons::B,
+        buttons::X,
+        buttons::Y,
+        buttons::LEFT_SHOULDER,
+        buttons::RIGHT_SHOULDER,
+        buttons::BACK,
+        buttons::START,
+        buttons::GUIDE,
+        buttons::LEFT_THUMB,
+        buttons::RIGHT_THUMB,
+    ];
+    for (bit, button) in order.into_iter().enumerate() {
+        let report = codec.encode(&GamepadState {
+            buttons: button,
+            ..GamepadState::default()
+        });
+        assert_eq!(
+            u16::from_le_bytes([report[1], report[2]]),
+            1 << bit,
+            "{button:#06x}"
+        );
+    }
+    for profile in GamepadProfile::ALL {
+        if let Some(codec) = PadCodec::new(*profile)
+            && *profile != GamepadProfile::GenericHid
+        {
+            assert_eq!(codec.linux_descriptor(), codec.descriptor(), "{profile:?}");
+        }
     }
 }
 
