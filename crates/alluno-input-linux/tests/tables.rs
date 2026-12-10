@@ -52,3 +52,24 @@ fn tablet_pressure_spans_the_declared_range() {
     assert_eq!(tablet_pressure(0), 0);
     assert_eq!(tablet_pressure(65535), 8191);
 }
+
+#[test]
+fn regression_the_xbox_360_pad_sends_each_button_on_the_code_xpad_gives_it() {
+    use alluno_input_core::buttons;
+    assert_eq!(
+        alluno_input_linux::uinput_pad::XBOX360_KEYS,
+        [
+            (buttons::A, 0x130),
+            (buttons::B, 0x131),
+            (buttons::X, 0x133),
+            (buttons::Y, 0x134),
+            (buttons::LEFT_SHOULDER, 0x136),
+            (buttons::RIGHT_SHOULDER, 0x137),
+            (buttons::BACK, 0x13a),
+            (buttons::START, 0x13b),
+            (buttons::GUIDE, 0x13c),
+            (buttons::LEFT_THUMB, 0x13d),
+            (buttons::RIGHT_THUMB, 0x13e),
+        ]
+    );
+}
