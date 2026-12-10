@@ -230,7 +230,7 @@ fn xbox_one_and_series_pads_hear_rumble() {
         let (mut pad, handle) = plug_and_open(profile);
         let received = outputs(&mut pad);
         handle
-            .write(&[0x03, 0x0C, 0, 0, 50, 25, 0xFF, 0, 0])
+            .write(&[0x03, 0x03, 0, 0, 50, 25, 0xFF, 0, 0])
             .expect("the output report is written");
         assert!(
             heard(

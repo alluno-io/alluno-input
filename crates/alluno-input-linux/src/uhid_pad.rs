@@ -11,7 +11,7 @@ use alluno_input_core::{
     Error, Gamepad, GamepadOutput, GamepadProfile, GamepadState, OutputSink, Result,
 };
 
-use crate::uhid::{Device, Request, UHID_FEATURE_REPORT};
+use crate::uhid::{BUS_BLUETOOTH, BUS_USB, Device, Request, UHID_FEATURE_REPORT};
 
 /// A pad on uhid.
 pub struct UhidGamepad {
@@ -25,7 +25,12 @@ impl UhidGamepad {
     /// Creates the node for a profile; a profile without a HID codec is unsupported.
     pub fn create(name: &str, profile: GamepadProfile) -> Result<Self> {
         let codec = PadCodec::new(profile).ok_or(Error::Unsupported)?;
-        let device = Device::create(name, codec.identity(), codec.descriptor())?;
+        let bus = if codec.bluetooth() {
+            BUS_BLUETOOTH
+        } else {
+            BUS_USB
+        };
+        let device = Device::create(name, bus, codec.identity(), codec.descriptor())?;
         Ok(Self {
             device,
             codec: Arc::new(Mutex::new(codec)),

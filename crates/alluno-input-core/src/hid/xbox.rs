@@ -9,7 +9,9 @@
 //! the hardware ids of an XInput-compatible HID device, so Windows' own XInput
 //! HID filter binds to it: XInput games see the pad in a slot, and Steam Input,
 //! SDL and Windows.Gaming.Input's raw controllers see it by its identity.
-//! Rumble arrives as the PID output report 0x03: four actuator magnitudes, a
+//! Rumble arrives as the PID output report 0x03: the actuators it enables (the
+//! weak motor, the strong motor, the right trigger and the left trigger, lowest
+//! bit first), the left trigger, right trigger, strong and weak magnitudes, a
 //! duration, a delay and a repeat, which is also how the filter forwards
 //! XInput's vibration.
 
@@ -309,28 +311,28 @@ impl Codec {
         }
         let enable = report[1] & 0x0F;
         let percent = |value: u8| (u16::from(value.min(100)) * 255 / 100) as u8;
-        let left_trigger = if enable & 0x01 != 0 {
+        let left_trigger = if enable & 0x08 != 0 {
             percent(report[2])
         } else {
             0
         };
-        let right_trigger = if enable & 0x02 != 0 {
+        let right_trigger = if enable & 0x04 != 0 {
             percent(report[3])
         } else {
             0
         };
-        let large = if enable & 0x04 != 0 {
+        let large = if enable & 0x02 != 0 {
             percent(report[4])
         } else {
             0
         };
-        let small = if enable & 0x08 != 0 {
+        let small = if enable & 0x01 != 0 {
             percent(report[5])
         } else {
             0
         };
         decoded.outputs.push(GamepadOutput::Rumble { large, small });
-        if enable & 0x03 != 0 {
+        if enable & 0x0C != 0 {
             decoded.outputs.push(GamepadOutput::TriggerRumble {
                 left: left_trigger,
                 right: right_trigger,
