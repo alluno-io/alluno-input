@@ -18,7 +18,7 @@
 use super::{Decoded, FeatureReport, Identity, hat};
 use crate::{GamepadOutput, GamepadState, buttons};
 
-/// Xbox One S, Bluetooth, firmware 5.x.
+/// Xbox One S, Bluetooth, firmware 4.8.
 pub const ONE_IDENTITY: Identity = Identity {
     vendor: 0x045E,
     product: 0x02FD,
@@ -135,6 +135,157 @@ pub const DESCRIPTOR: &[u8] = &[
     0x75, 0x07,        //   Report Size (7)
     0x95, 0x01,        //   Report Count (1)
     0x81, 0x03,        //   Input (Const,Var,Abs)
+    0x05, 0x0F,        //   Usage Page (Physical Interface)
+    0x09, 0x21,        //   Usage (Set Effect Report)
+    0x85, 0x03,        //   Report ID (3)
+    0xA1, 0x02,        //   Collection (Logical)
+    0x09, 0x97,        //     Usage (DC Enable Actuators)
+    0x15, 0x00,        //     Logical Minimum (0)
+    0x25, 0x01,        //     Logical Maximum (1)
+    0x75, 0x04,        //     Report Size (4)
+    0x95, 0x01,        //     Report Count (1)
+    0x91, 0x02,        //     Output (Data,Var,Abs)
+    0x15, 0x00,        //     Logical Minimum (0)
+    0x25, 0x00,        //     Logical Maximum (0)
+    0x75, 0x04,        //     Report Size (4)
+    0x95, 0x01,        //     Report Count (1)
+    0x91, 0x03,        //     Output (Const,Var,Abs)
+    0x09, 0x70,        //     Usage (Magnitude)
+    0x15, 0x00,        //     Logical Minimum (0)
+    0x25, 0x64,        //     Logical Maximum (100)
+    0x75, 0x08,        //     Report Size (8)
+    0x95, 0x04,        //     Report Count (4)
+    0x91, 0x02,        //     Output (Data,Var,Abs)
+    0x09, 0x50,        //     Usage (Duration)
+    0x66, 0x01, 0x10,  //     Unit (Seconds)
+    0x55, 0x0E,        //     Unit Exponent (-2)
+    0x15, 0x00,        //     Logical Minimum (0)
+    0x26, 0xFF, 0x00,  //     Logical Maximum (255)
+    0x95, 0x01,        //     Report Count (1)
+    0x75, 0x08,        //     Report Size (8)
+    0x91, 0x02,        //     Output (Data,Var,Abs)
+    0x09, 0xA7,        //     Usage (Start Delay)
+    0x15, 0x00,        //     Logical Minimum (0)
+    0x26, 0xFF, 0x00,  //     Logical Maximum (255)
+    0x95, 0x01,        //     Report Count (1)
+    0x75, 0x08,        //     Report Size (8)
+    0x91, 0x02,        //     Output (Data,Var,Abs)
+    0x65, 0x00,        //     Unit (None)
+    0x55, 0x00,        //     Unit Exponent (0)
+    0x09, 0x7C,        //     Usage (Loop Count)
+    0x15, 0x00,        //     Logical Minimum (0)
+    0x26, 0xFF, 0x00,  //     Logical Maximum (255)
+    0x95, 0x01,        //     Report Count (1)
+    0x75, 0x08,        //     Report Size (8)
+    0x91, 0x02,        //     Output (Data,Var,Abs)
+    0xC0,              //   End Collection
+    0x05, 0x06,        //   Usage Page (Generic Device Controls)
+    0x09, 0x20,        //   Usage (Battery Strength)
+    0x85, 0x04,        //   Report ID (4)
+    0x15, 0x00,        //   Logical Minimum (0)
+    0x26, 0xFF, 0x00,  //   Logical Maximum (255)
+    0x75, 0x08,        //   Report Size (8)
+    0x95, 0x01,        //   Report Count (1)
+    0x81, 0x02,        //   Input (Data,Var,Abs)
+    0xC0,              // End Collection
+];
+
+/// The Xbox One S on firmware 4.8, which its identity names: the Series' reports, with the View
+/// button on the consumer AC Back bit of the last byte, where the Series carries Share, and the
+/// guide button also on a consumer report of its own.
+#[rustfmt::skip]
+pub const ONE_DESCRIPTOR: &[u8] = &[
+    0x05, 0x01,        // Usage Page (Generic Desktop)
+    0x09, 0x05,        // Usage (Game Pad)
+    0xA1, 0x01,        // Collection (Application)
+    0x85, 0x01,        //   Report ID (1)
+    0x09, 0x01,        //   Usage (Pointer)
+    0xA1, 0x00,        //   Collection (Physical)
+    0x09, 0x30,        //     Usage (X)
+    0x09, 0x31,        //     Usage (Y)
+    0x15, 0x00,        //     Logical Minimum (0)
+    0x27, 0xFF, 0xFF, 0x00, 0x00,  //     Logical Maximum (65535)
+    0x95, 0x02,        //     Report Count (2)
+    0x75, 0x10,        //     Report Size (16)
+    0x81, 0x02,        //     Input (Data,Var,Abs)
+    0xC0,              //   End Collection
+    0x09, 0x01,        //   Usage (Pointer)
+    0xA1, 0x00,        //   Collection (Physical)
+    0x09, 0x32,        //     Usage (Z)
+    0x09, 0x35,        //     Usage (Rz)
+    0x15, 0x00,        //     Logical Minimum (0)
+    0x27, 0xFF, 0xFF, 0x00, 0x00,  //     Logical Maximum (65535)
+    0x95, 0x02,        //     Report Count (2)
+    0x75, 0x10,        //     Report Size (16)
+    0x81, 0x02,        //     Input (Data,Var,Abs)
+    0xC0,              //   End Collection
+    0x05, 0x02,        //   Usage Page (Simulation Controls)
+    0x09, 0xC5,        //   Usage (Brake)
+    0x15, 0x00,        //   Logical Minimum (0)
+    0x26, 0xFF, 0x03,  //   Logical Maximum (1023)
+    0x95, 0x01,        //   Report Count (1)
+    0x75, 0x0A,        //   Report Size (10)
+    0x81, 0x02,        //   Input (Data,Var,Abs)
+    0x15, 0x00,        //   Logical Minimum (0)
+    0x25, 0x00,        //   Logical Maximum (0)
+    0x75, 0x06,        //   Report Size (6)
+    0x95, 0x01,        //   Report Count (1)
+    0x81, 0x03,        //   Input (Const,Var,Abs)
+    0x05, 0x02,        //   Usage Page (Simulation Controls)
+    0x09, 0xC4,        //   Usage (Accelerator)
+    0x15, 0x00,        //   Logical Minimum (0)
+    0x26, 0xFF, 0x03,  //   Logical Maximum (1023)
+    0x95, 0x01,        //   Report Count (1)
+    0x75, 0x0A,        //   Report Size (10)
+    0x81, 0x02,        //   Input (Data,Var,Abs)
+    0x15, 0x00,        //   Logical Minimum (0)
+    0x25, 0x00,        //   Logical Maximum (0)
+    0x75, 0x06,        //   Report Size (6)
+    0x95, 0x01,        //   Report Count (1)
+    0x81, 0x03,        //   Input (Const,Var,Abs)
+    0x05, 0x01,        //   Usage Page (Generic Desktop)
+    0x09, 0x39,        //   Usage (Hat switch)
+    0x15, 0x01,        //   Logical Minimum (1)
+    0x25, 0x08,        //   Logical Maximum (8)
+    0x35, 0x00,        //   Physical Minimum (0)
+    0x46, 0x3B, 0x01,  //   Physical Maximum (315)
+    0x66, 0x14, 0x00,  //   Unit (Degrees)
+    0x75, 0x04,        //   Report Size (4)
+    0x95, 0x01,        //   Report Count (1)
+    0x81, 0x42,        //   Input (Data,Var,Abs,Null)
+    0x75, 0x04,        //   Report Size (4)
+    0x95, 0x01,        //   Report Count (1)
+    0x15, 0x00,        //   Logical Minimum (0)
+    0x25, 0x00,        //   Logical Maximum (0)
+    0x35, 0x00,        //   Physical Minimum (0)
+    0x45, 0x00,        //   Physical Maximum (0)
+    0x65, 0x00,        //   Unit (None)
+    0x81, 0x03,        //   Input (Const,Var,Abs)
+    0x05, 0x09,        //   Usage Page (Button)
+    0x19, 0x01,        //   Usage Minimum (1)
+    0x29, 0x0F,        //   Usage Maximum (15)
+    0x15, 0x00,        //   Logical Minimum (0)
+    0x25, 0x01,        //   Logical Maximum (1)
+    0x75, 0x01,        //   Report Size (1)
+    0x95, 0x0F,        //   Report Count (15)
+    0x81, 0x02,        //   Input (Data,Var,Abs)
+    0x15, 0x00,        //   Logical Minimum (0)
+    0x25, 0x00,        //   Logical Maximum (0)
+    0x75, 0x01,        //   Report Size (1)
+    0x95, 0x01,        //   Report Count (1)
+    0x81, 0x03,        //   Input (Const,Var,Abs)
+    0x05, 0x0C,        //   Usage Page (Consumer)
+    0x0A, 0x24, 0x02,  //   Usage (AC Back)
+    0x15, 0x00,        //   Logical Minimum (0)
+    0x25, 0x01,        //   Logical Maximum (1)
+    0x95, 0x01,        //   Report Count (1)
+    0x75, 0x01,        //   Report Size (1)
+    0x81, 0x02,        //   Input (Data,Var,Abs)
+    0x15, 0x00,        //   Logical Minimum (0)
+    0x25, 0x00,        //   Logical Maximum (0)
+    0x75, 0x07,        //   Report Size (7)
+    0x95, 0x01,        //   Report Count (1)
+    0x81, 0x03,        //   Input (Const,Var,Abs)
     0x05, 0x0C,        //   Usage Page (Consumer)
     0x09, 0x01,        //   Usage (Consumer Control)
     0x85, 0x02,        //   Report ID (2)
@@ -209,7 +360,9 @@ pub const DESCRIPTOR: &[u8] = &[
 
 pub const FEATURES: &[FeatureReport] = &[];
 
-/// Which of the two identities the node carries; the reports are the same.
+/// Which of the two identities the node carries: the One sends its View button on the consumer
+/// AC Back bit and its guide button on a report of its own too, as its firmware does, the Series
+/// both in the main report only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Model {
     One,
@@ -217,8 +370,8 @@ pub enum Model {
 }
 
 /// The guide button travels in the main report, as firmware 5 pads send it,
-/// and on its own report for readers of older firmware, which the codec
-/// remembers to send only when it changes.
+/// and on the One also on its own report, as its firmware sends it, which the
+/// codec remembers to send only when it changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Codec {
     model: Model,
@@ -234,6 +387,14 @@ impl Codec {
         match self.model {
             Model::One => ONE_IDENTITY,
             Model::Series => SERIES_IDENTITY,
+        }
+    }
+
+    /// The report descriptor of the model's firmware.
+    pub fn descriptor(&self) -> &'static [u8] {
+        match self.model {
+            Model::One => ONE_DESCRIPTOR,
+            Model::Series => DESCRIPTOR,
         }
     }
 
@@ -275,7 +436,10 @@ impl Codec {
 
         let mut b15 = 0u8;
         if state.pressed(buttons::BACK) {
-            b15 |= 1 << 2;
+            match self.model {
+                Model::One => report[16] |= 1 << 0,
+                Model::Series => b15 |= 1 << 2,
+            }
         }
         if state.pressed(buttons::START) {
             b15 |= 1 << 3;
@@ -295,6 +459,9 @@ impl Codec {
 
     /// The 0x02 report when the guide button changed since the last call.
     pub fn guide_report(&mut self, state: &GamepadState) -> Option<[u8; 2]> {
+        if self.model == Model::Series {
+            return None;
+        }
         let pressed = state.pressed(buttons::GUIDE);
         if self.guide == Some(pressed) {
             return None;

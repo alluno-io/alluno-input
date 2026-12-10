@@ -124,7 +124,7 @@ impl PadCodec {
             Inner::DualSense(_) => dualsense::DESCRIPTOR,
             Inner::SwitchPro(_) => switch_pro::DESCRIPTOR,
             Inner::Generic(_) => generic::DESCRIPTOR,
-            Inner::Xbox(_) => xbox::DESCRIPTOR,
+            Inner::Xbox(codec) => codec.descriptor(),
         }
     }
 
