@@ -1,19 +1,22 @@
 //! Guards every pad profile against Windows.Gaming.Input, which Xbox PC games, GameInput and
 //! browsers read Xbox controllers through: each pad the host plugs must show up as a raw game
-//! controller, the Xbox ones as gamepads with their buttons, sticks and triggers, and a gamepad's
-//! vibration must reach the host. Needs the AllunoVHID bus and a desktop session; run it without
+//! controller, the Xbox ones as gamepads on which every button, trigger and stick direction,
+//! pressed alone, moves only its own button or axis, and a gamepad's vibration must reach the host. Needs the AllunoVHID bus and a desktop session; run it without
 //! administrator rights, as games run, to check the One and Series vibration too.
 //! Run: cargo test -p alluno-input-windows --test hw_wgi -- --ignored --nocapture --test-threads=1
 
 #![cfg(target_os = "windows")]
+
+mod controls;
 
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use alluno_input_core::{GamepadOutput, GamepadProfile, GamepadState, Host, Options, buttons};
 use alluno_input_windows::Input;
+use controls::{Change, Control, sweep};
 use windows::Foundation::EventHandler;
-use windows::Gaming::Input::{Gamepad, GamepadVibration, RawGameController};
+use windows::Gaming::Input::{Gamepad, GamepadButtons, GamepadVibration, RawGameController};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
@@ -103,16 +106,110 @@ fn raw_named(id: &str) -> Option<RawGameController> {
         .find(|raw| raw.NonRoamableId().is_ok_and(|own| own == id))
 }
 
-fn pressed() -> GamepadState {
-    GamepadState {
-        buttons: buttons::A | buttons::DPAD_UP | buttons::LEFT_SHOULDER | buttons::START,
-        left_trigger: 0,
-        right_trigger: 255,
-        thumb_lx: i16::MAX,
-        thumb_ly: 0,
-        thumb_rx: 0,
-        thumb_ry: i16::MIN,
+const WGI_BUTTONS: [(GamepadButtons, &str); 14] = [
+    (GamepadButtons::A, "A"),
+    (GamepadButtons::B, "B"),
+    (GamepadButtons::X, "X"),
+    (GamepadButtons::Y, "Y"),
+    (GamepadButtons::LeftShoulder, "left shoulder"),
+    (GamepadButtons::RightShoulder, "right shoulder"),
+    (GamepadButtons::View, "view"),
+    (GamepadButtons::Menu, "menu"),
+    (GamepadButtons::LeftThumbstick, "left stick"),
+    (GamepadButtons::RightThumbstick, "right stick"),
+    (GamepadButtons::DPadUp, "up"),
+    (GamepadButtons::DPadDown, "down"),
+    (GamepadButtons::DPadLeft, "left"),
+    (GamepadButtons::DPadRight, "right"),
+];
+const WGI_AXES: [&str; 6] = [
+    "left x",
+    "left y",
+    "right x",
+    "right y",
+    "left trigger",
+    "right trigger",
+];
+
+/// The buttons a gamepad reads down, and its sticks and triggers in [`WGI_AXES`] order.
+fn reading(gamepad: &Gamepad) -> (u32, [f64; 6]) {
+    let reading = gamepad.GetCurrentReading().unwrap_or_default();
+    (
+        reading.Buttons.0,
+        [
+            reading.LeftThumbstickX,
+            reading.LeftThumbstickY,
+            reading.RightThumbstickX,
+            reading.RightThumbstickY,
+            reading.LeftTrigger,
+            reading.RightTrigger,
+        ],
+    )
+}
+
+/// What moved between two readings of one gamepad.
+fn moved(rest: &(u32, [f64; 6]), now: &(u32, [f64; 6])) -> Change {
+    let mut change: Change = Vec::new();
+    for (flag, name) in WGI_BUTTONS {
+        match (rest.0 & flag.0 != 0, now.0 & flag.0 != 0) {
+            (false, true) => change.push((format!("button {name}"), 1)),
+            (true, false) => change.push((format!("button {name}"), -1)),
+            _ => {}
+        }
     }
+    for (axis, name) in WGI_AXES.iter().enumerate() {
+        let delta = now.1[axis] - rest.1[axis];
+        if delta.abs() > 0.5 {
+            change.push((format!("axis {name}"), delta.signum() as i8));
+        }
+    }
+    change.sort();
+    change
+}
+
+/// What a gamepad must read for one control: its button, its trigger, or its stick's axis with y
+/// growing upward; the guide button has no place in a reading.
+fn wgi_wants(control: Control) -> Option<Change> {
+    let one = |name: String, way: i8| Some(vec![(name, way)]);
+    let stick = |side: &str, x: i16, y: i16| {
+        if x != 0 {
+            one(format!("axis {side} x"), x.signum() as i8)
+        } else {
+            one(format!("axis {side} y"), y.signum() as i8)
+        }
+    };
+    let button = |name: &str| one(format!("button {name}"), 1);
+    match control {
+        Control::Button(bit) => match bit {
+            buttons::A => button("A"),
+            buttons::B => button("B"),
+            buttons::X => button("X"),
+            buttons::Y => button("Y"),
+            buttons::LEFT_SHOULDER => button("left shoulder"),
+            buttons::RIGHT_SHOULDER => button("right shoulder"),
+            buttons::BACK => button("view"),
+            buttons::START => button("menu"),
+            buttons::LEFT_THUMB => button("left stick"),
+            buttons::RIGHT_THUMB => button("right stick"),
+            buttons::DPAD_UP => button("up"),
+            buttons::DPAD_DOWN => button("down"),
+            buttons::DPAD_LEFT => button("left"),
+            buttons::DPAD_RIGHT => button("right"),
+            _ => Some(Vec::new()),
+        },
+        Control::LeftTrigger => one("axis left trigger".into(), 1),
+        Control::RightTrigger => one("axis right trigger".into(), 1),
+        Control::LeftStick(x, y) => stick("left", x, y),
+        Control::RightStick(x, y) => stick("right", x, y),
+    }
+}
+
+/// Every control but the Xbox button, which a Windows.Gaming.Input reading has no place for.
+fn without_guide() -> Vec<Control> {
+    controls::controls()
+        .into_iter()
+        .filter(|control| *control != Control::Button(buttons::GUIDE))
+        .collect()
 }
 
 /// Whether this process runs with administrator rights.
@@ -150,8 +247,6 @@ fn expected(profile: GamepadProfile, elevated: bool) -> (bool, bool) {
 #[test]
 #[ignore = "requires the AllunoVHID bus and a desktop session"]
 fn every_pad_profile_reaches_windows_gaming_input() {
-    use windows::Gaming::Input::GamepadButtons;
-
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
@@ -213,21 +308,21 @@ fn every_pad_profile_reaches_windows_gaming_input() {
             pump(Duration::from_secs(1));
             continue;
         };
-        pad.submit(&pressed()).expect("a pressed report");
-        pump(SETTLE);
         if in_front {
-            let reading = gamepad.GetCurrentReading().expect("a reading");
-            let buttons = GamepadButtons::A
-                | GamepadButtons::Menu
-                | GamepadButtons::DPadUp
-                | GamepadButtons::LeftShoulder;
-            if reading.Buttons != buttons
-                || reading.LeftThumbstickX < 0.95
-                || reading.RightThumbstickY > -0.95
-                || reading.RightTrigger < 0.95
-            {
-                wrong.push(format!("{profile:?}: pressed reads {reading:?}"));
+            let rest = reading(&gamepad);
+            if rest.0 != 0 || rest.1.iter().any(|axis| axis.abs() > 0.1) {
+                wrong.push(format!("{profile:?}: at rest {rest:?}"));
             }
+            let (_, lines) = sweep(
+                &without_guide(),
+                |state| pad.submit(state).expect("a report"),
+                || {
+                    pump(Duration::from_millis(20));
+                    moved(&rest, &reading(&gamepad))
+                },
+                wgi_wants,
+            );
+            wrong.extend(lines.into_iter().map(|line| format!("{profile:?}: {line}")));
         }
         pad.submit(&GamepadState::default())
             .expect("a neutral report");

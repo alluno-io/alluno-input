@@ -436,6 +436,7 @@ fn every_pad_profile_reaches_a_browser_as_a_standard_gamepad() {
             continue;
         };
         let (_, lines) = sweep(
+            &controls::controls(),
             |state| pad.submit(state).expect("a report"),
             || {
                 std::thread::sleep(Duration::from_millis(30));

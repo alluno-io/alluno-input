@@ -1,10 +1,15 @@
 //! Guards every pad profile against a browser's Gamepad API, what a gamepad tester page shows: a
 //! page served on 127.0.0.1 posts what `navigator.getGamepads()` reads and plays the rumble it is
-//! told to, while the host plugs each profile. Needs the AllunoVHID bus, a desktop session and
-//! Edge or Chrome at `BROWSER` (Edge by default).
+//! told to, while the host plugs each profile and presses every button, trigger and stick
+//! direction alone, each of which must move only its own place in the standard layout. Both
+//! triggers are pulled halfway once first, as a hand would: Chromium hides an axis until it has
+//! read near zero once, which a raw trigger resting at its end only does on its way. Needs the
+//! AllunoVHID bus, a desktop session and Edge or Chrome at `BROWSER` (Edge by default).
 //! Run: cargo test -p alluno-input-windows --test hw_browser -- --ignored --nocapture --test-threads=1
 
 #![cfg(target_os = "windows")]
+
+mod controls;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -16,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use alluno_input_core::{GamepadOutput, GamepadProfile, GamepadState, Host, Options, buttons};
 use alluno_input_windows::Input;
+use controls::{Change, Control, sweep};
 
 const APPEAR: Duration = Duration::from_secs(10);
 const SETTLE: Duration = Duration::from_millis(800);
@@ -29,6 +35,7 @@ function snapshot() {
     buttons: p.buttons.map(b => Math.round(b.value * 100) / 100),
     axes: p.axes.map(a => Math.round(a * 100) / 100),
     rumble: !!(p.vibrationActuator && (p.vibrationActuator.effects || ['dual-rumble']).includes('dual-rumble')),
+    actuator: p.vibrationActuator ? (p.vibrationActuator.effects || ['dual-rumble']).join('+') || 'no effects' : 'none',
   }));
 }
 async function report() {
@@ -44,9 +51,12 @@ async function commands() {
       const [verb, index] = text.split(' ');
       if (verb === 'rumble') {
         const pad = navigator.getGamepads()[Number(index)];
-        const done = pad && pad.vibrationActuator
-          ? await pad.vibrationActuator.playEffect('dual-rumble', { duration: 600, strongMagnitude: 1.0, weakMagnitude: 0.5 })
-          : 'no actuator';
+        let done = 'no actuator';
+        try {
+          if (pad && pad.vibrationActuator) {
+            done = await pad.vibrationActuator.playEffect('dual-rumble', { duration: 600, strongMagnitude: 1.0, weakMagnitude: 0.5 });
+          }
+        } catch (e) { done = 'refused: ' + e.name; }
         await fetch('/state', { method: 'POST', body: JSON.stringify({ played: String(done) }) });
       }
     } catch (e) { await new Promise(r => setTimeout(r, 200)); }
@@ -180,6 +190,7 @@ mod serde_like {
         pub buttons: Vec<f32>,
         pub axes: Vec<f32>,
         pub rumble: bool,
+        pub actuator: String,
     }
 
     pub fn parse(json: &str) -> Vec<Pad> {
@@ -213,21 +224,10 @@ mod serde_like {
                 buttons: numbers("buttons"),
                 axes: numbers("axes"),
                 rumble: object.contains("\"rumble\":true"),
+                actuator: string("actuator"),
             });
         }
         pads
-    }
-}
-
-fn pressed() -> GamepadState {
-    GamepadState {
-        buttons: buttons::A | buttons::DPAD_UP | buttons::LEFT_SHOULDER | buttons::START,
-        left_trigger: 0,
-        right_trigger: 255,
-        thumb_lx: i16::MAX,
-        thumb_ly: 0,
-        thumb_rx: 0,
-        thumb_ry: i16::MIN,
     }
 }
 
@@ -236,13 +236,94 @@ fn outputs_for(time: Duration, outputs: &Receiver<GamepadOutput>) -> Vec<Gamepad
     outputs.try_iter().collect()
 }
 
-/// The buttons the page reads down, by standard mapping index.
-fn down(pad: &serde_like::Pad) -> Vec<usize> {
-    pad.buttons
-        .iter()
-        .enumerate()
-        .filter(|(_, value)| **value > 0.5)
-        .map(|(index, _)| index)
+/// What moved between two of the page's readings of one pad; on a pad with no standard layout an
+/// axis also names where it went, since a hat switch moves one axis to a value of its own for each
+/// direction.
+fn moved(rest: &serde_like::Pad, now: &serde_like::Pad, standard: bool) -> Change {
+    let mut change: Change = Vec::new();
+    for (index, (before, after)) in rest.buttons.iter().zip(&now.buttons).enumerate() {
+        if (after - before).abs() > 0.5 {
+            change.push((format!("button {index}"), (after - before).signum() as i8));
+        }
+    }
+    for (index, (before, after)) in rest.axes.iter().zip(&now.axes).enumerate() {
+        if (after - before).abs() > 0.5 {
+            let name = if standard {
+                format!("axis {index}")
+            } else {
+                format!("axis {index} at {after:.1}")
+            };
+            change.push((name, (after - before).signum() as i8));
+        }
+    }
+    change.sort();
+    change
+}
+
+/// The place one control takes in the standard layout, or, on a pad the browser has no layout
+/// for, the button number the kernel gives each button, the face buttons first.
+fn place(standard: bool, control: Control) -> Option<Change> {
+    let button = |index: usize| Some(vec![(format!("button {index}"), 1)]);
+    let axis = |index: usize, way: i8| Some(vec![(format!("axis {index}"), way)]);
+    let stick = |x_axis: usize, x: i16, y: i16| {
+        if x != 0 {
+            axis(x_axis, x.signum() as i8)
+        } else {
+            axis(x_axis + 1, -(y.signum() as i8))
+        }
+    };
+    if !standard {
+        return match control {
+            Control::Button(bit) => [
+                buttons::A,
+                buttons::B,
+                buttons::X,
+                buttons::Y,
+                buttons::LEFT_SHOULDER,
+                buttons::RIGHT_SHOULDER,
+                buttons::BACK,
+                buttons::START,
+                buttons::GUIDE,
+                buttons::LEFT_THUMB,
+                buttons::RIGHT_THUMB,
+            ]
+            .iter()
+            .position(|button| *button == bit)
+            .and_then(button),
+            _ => None,
+        };
+    }
+    match control {
+        Control::Button(bit) => match bit {
+            buttons::A => button(0),
+            buttons::B => button(1),
+            buttons::X => button(2),
+            buttons::Y => button(3),
+            buttons::LEFT_SHOULDER => button(4),
+            buttons::RIGHT_SHOULDER => button(5),
+            buttons::BACK => button(8),
+            buttons::START => button(9),
+            buttons::LEFT_THUMB => button(10),
+            buttons::RIGHT_THUMB => button(11),
+            buttons::DPAD_UP => button(12),
+            buttons::DPAD_DOWN => button(13),
+            buttons::DPAD_LEFT => button(14),
+            buttons::DPAD_RIGHT => button(15),
+            _ => button(16),
+        },
+        Control::LeftTrigger => button(6),
+        Control::RightTrigger => button(7),
+        Control::LeftStick(x, y) => stick(0, x, y),
+        Control::RightStick(x, y) => stick(2, x, y),
+    }
+}
+
+/// Every control but the Xbox button, which Windows and Steam answer by opening the Xbox Game Bar
+/// or Steam's Big Picture over the browser; the SDL check covers that button.
+fn without_guide() -> Vec<Control> {
+    controls::controls()
+        .into_iter()
+        .filter(|control| *control != Control::Button(buttons::GUIDE))
         .collect()
 }
 
@@ -274,6 +355,9 @@ fn every_pad_profile_reaches_a_browser_as_a_standard_gamepad() {
             .args([
                 "--no-first-run",
                 "--no-default-browser-check",
+                "--disable-backgrounding-occluded-windows",
+                "--disable-renderer-backgrounding",
+                "--disable-background-timer-throttling",
                 "--new-window",
             ])
             .arg(format!("http://127.0.0.1:{port}/"))
@@ -281,7 +365,11 @@ fn every_pad_profile_reaches_a_browser_as_a_standard_gamepad() {
             .expect("the browser starts"),
         profile: profile_dir,
     };
-    std::thread::sleep(Duration::from_secs(5));
+    let until = Instant::now() + Duration::from_secs(30);
+    while shared.lock().unwrap().pads.is_empty() {
+        assert!(Instant::now() < until, "the browser never loaded the page");
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let input = Input::open(Options::default()).expect("the host opens");
     let mut wrong = Vec::new();
     for profile in GamepadProfile::ALL.iter().copied() {
@@ -312,55 +400,80 @@ fn every_pad_profile_reaches_a_browser_as_a_standard_gamepad() {
             wrong.push(format!("{profile:?}: the browser saw no new gamepad"));
             continue;
         };
-        println!(
-            "{profile:?}: {:?} mapping {:?} rumble {}",
-            seen.id, seen.mapping, seen.rumble
-        );
-        if (seen.mapping == "standard") != standard || seen.rumble != rumbles {
+        println!("{profile:?}: {:?} mapping {:?}", seen.id, seen.mapping);
+        if (seen.mapping == "standard") != standard {
             wrong.push(format!(
-                "{profile:?}: mapping {:?} and rumble {}, not standard {standard} and rumble {rumbles}",
-                seen.mapping, seen.rumble
+                "{profile:?}: mapping {:?}, not standard {standard}",
+                seen.mapping
             ));
         }
-        pad.submit(&pressed()).expect("a pressed report");
-        let until = Instant::now() + Duration::from_secs(3);
-        let mut now = None;
-        while Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(100));
-            now = pads(&shared).into_iter().find(|p| p.index == seen.index);
-            if now.as_ref().is_some_and(|pad| !down(pad).is_empty()) {
-                break;
-            }
-        }
-        if standard {
-            let read = now.map(|pad| (down(&pad), pad.axes)).unwrap_or_default();
-            if read.0 != [0, 4, 7, 9, 12]
-                || read.1.first().is_none_or(|x| *x < 0.95)
-                || read.1.get(3).is_none_or(|y| *y < 0.95)
-            {
-                wrong.push(format!("{profile:?}: pressed reads {read:?}"));
-            }
-        }
+        pad.submit(&GamepadState {
+            left_trigger: 128,
+            right_trigger: 128,
+            ..GamepadState::default()
+        })
+        .expect("a half pull");
+        std::thread::sleep(SETTLE);
         pad.submit(&GamepadState::default())
             .expect("a neutral report");
         std::thread::sleep(SETTLE);
+        let Some(rest) = pads(&shared).into_iter().find(|p| p.index == seen.index) else {
+            wrong.push(format!("{profile:?}: the pad left the page"));
+            continue;
+        };
+        let (_, lines) = sweep(
+            &without_guide(),
+            |state| pad.submit(state).expect("a report"),
+            || {
+                std::thread::sleep(Duration::from_millis(30));
+                pads(&shared)
+                    .into_iter()
+                    .find(|p| p.index == seen.index)
+                    .map_or_else(
+                        || vec![("gone".to_string(), 0)],
+                        |now| moved(&rest, &now, standard),
+                    )
+            },
+            |control| place(standard, control),
+        );
+        wrong.extend(lines.into_iter().map(|line| format!("{profile:?}: {line}")));
         let _ = outputs.try_iter().count();
-        if rumbles {
-            shared
-                .lock()
-                .unwrap()
-                .commands
-                .push(format!("rumble {}", seen.index));
-            let heard = outputs_for(Duration::from_millis(1500), &outputs);
-            if !heard.iter().any(
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut settled = pads(&shared).into_iter().find(|p| p.index == seen.index);
+        while rumbles && !settled.as_ref().is_some_and(|pad| pad.rumble) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
+            settled = pads(&shared).into_iter().find(|p| p.index == seen.index);
+        }
+        let rumble = settled.as_ref().is_some_and(|pad| pad.rumble);
+        let actuator = settled.map(|pad| pad.actuator).unwrap_or_default();
+        shared.lock().unwrap().played.clear();
+        shared
+            .lock()
+            .unwrap()
+            .commands
+            .push(format!("rumble {}", seen.index));
+        let heard = outputs_for(Duration::from_millis(1500), &outputs);
+        let played = shared.lock().unwrap().played.join(" ");
+        println!("   actuator {actuator:?}, played {played}, heard {heard:?}");
+        if rumbles && !rumble {
+            wrong.push(format!(
+                "{profile:?}: the browser offers no rumble (actuator {actuator:?})"
+            ));
+        }
+        if rumble
+            && !heard.iter().any(
                 |output| matches!(output, GamepadOutput::Rumble { large, .. } if *large >= 200),
-            ) {
-                wrong.push(format!(
-                    "{profile:?}: the browser's rumble arrived as {heard:?}"
-                ));
-            }
+            )
+        {
+            wrong.push(format!(
+                "{profile:?}: the browser's rumble arrived as {heard:?}"
+            ));
         }
         drop(pad);
+        let until = Instant::now() + APPEAR;
+        while pads(&shared).iter().any(|pad| pad.index == seen.index) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
+        }
         std::thread::sleep(Duration::from_secs(1));
     }
     assert!(

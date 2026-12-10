@@ -422,6 +422,7 @@ fn every_pad_profile_reaches_sdl_as_its_controller() {
             wrong.push(format!("{profile:?}: at rest {rest:?}"));
         }
         let (_, lines) = sweep(
+            &controls::controls(),
             |state| pad.submit(state).expect("a report"),
             || {
                 sdl.pump(Duration::from_millis(20));
