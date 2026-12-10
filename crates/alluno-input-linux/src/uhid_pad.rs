@@ -30,7 +30,7 @@ impl UhidGamepad {
         } else {
             BUS_USB
         };
-        let device = Device::create(name, bus, codec.identity(), codec.descriptor())?;
+        let device = Device::create(name, bus, codec.identity(), codec.linux_descriptor())?;
         Ok(Self {
             device,
             codec: Arc::new(Mutex::new(codec)),

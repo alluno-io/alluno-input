@@ -128,6 +128,15 @@ impl PadCodec {
         }
     }
 
+    /// The report descriptor a Linux node carries, where the generic pad numbers its buttons for
+    /// the Linux gamepad codes.
+    pub fn linux_descriptor(&self) -> &'static [u8] {
+        match &self.inner {
+            Inner::Generic(_) => generic::LINUX_DESCRIPTOR,
+            _ => self.descriptor(),
+        }
+    }
+
     /// The feature reports the device answers.
     pub fn features(&self) -> &'static [FeatureReport] {
         match &self.inner {
